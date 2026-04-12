@@ -4,19 +4,22 @@
   "type": "module",
   "private": true,
   "devDependencies": {
-    "@nomicfoundation/hardhat-toolbox": "^7.0.0",
+    "@nomicfoundation/hardhat-ignition": "^3.1.1",
+    "@nomicfoundation/hardhat-toolbox-viem": "^5.0.3",
     "@types/bun": "latest",
     "@types/jest": "^30.0.0",
-    "@types/node": "^25.6.0",
+    "@types/node": "^22.8.5",
     "@types/supertest": "^7.2.0",
+    "forge-std": "foundry-rs/forge-std#v1.9.4",
     "hardhat": "^3.3.0",
     "jest": "^30.3.0",
     "prisma": "6.7.0",
     "supertest": "^7.2.2",
-    "ts-jest": "^29.4.9"
+    "ts-jest": "^29.4.9",
+    "viem": "^2.47.12"
   },
   "peerDependencies": {
-    "typescript": "^6.0.2"
+    "typescript": "~5.8.0"
   },
   "dependencies": {
     "@fastify/sensible": "^6.0.4",
@@ -27,11 +30,14 @@
     "fastify": "^5.8.4",
     "ioredis": "^5.10.1",
     "qrcode": "^1.5.4",
-    "zod": "^4.3.6"
+    "zod": "^3.25.76"
   },
   "scripts": {
     "dev": "bun run --watch src/app.ts",
     "dev:workers": "bun run src/workers.ts",
+    "hh:compile": "hardhat compile",
+    "hh:node": "hardhat node",
+    "hh:deploy": "bun run scripts/deploy.ts",
     "test": "bun test",
     "test:watch": "bun test --watch",
     "db:migrate": "bunx prisma migrate dev",

@@ -14,6 +14,7 @@ import {RedirectLinkUseCase} from "../../../application/use-cases/link/RedirectL
 import {PrismaClickRepository} from "../../../infrastructure/repositories/PrismaClickRepository.ts";
 import { PrismaWebhookRepository } from "../../../infrastructure/repositories/PrismaWebhookRepository";
 import type { Link } from "../../../domain/entities/Link";
+import { AnchorLinkTraceUseCase } from "../../../application/use-cases/link/AnchorLinkTraceUseCase";
 
 type LinkResponse = {
     id: string;
@@ -44,6 +45,9 @@ export async function linkRoutes(app: FastifyInstance) {
     const clickRepo = new PrismaClickRepository(app.prisma);
     const webhookRepo = new PrismaWebhookRepository(app.prisma);
     const jobQueue = new BullMQJobQueue();
+
+    const anchorUseCase = new AnchorLinkTraceUseCase(linkRepository, clickRepo);
+
 
     const redirectLinkUseCase = new RedirectLinkUseCase(
         linkRepository,
@@ -251,4 +255,34 @@ export async function linkRoutes(app: FastifyInstance) {
         reply.header("Content-Type", "image/png");
         return reply.send(pngBuffer);
     });
+
+    app.post("/links/:code/anchor", async (req, reply) => {
+        const { code } = req.params as { code: string };
+
+        try {
+            const result = await anchorUseCase.execute({ code });
+            return reply.send(result);
+        } catch (err: any) {
+            if (err.message === "LINK_NOT_FOUND") {
+                return reply.status(404).send({ message: "Link not found" });
+            }
+
+            const errorMessage =
+                err instanceof Error ? err.message : "Unknown anchor error";
+            const errorStack =
+                process.env.NODE_ENV !== "production" && err instanceof Error
+                    ? err.stack
+                    : undefined;
+
+            req.log.error({ err, errorMessage }, "Error anchoring link trace");
+            return reply
+                .status(500)
+                .send({
+                    message: "Failed to anchor link trace",
+                    error: errorMessage,
+                    stack: errorStack,
+                });
+        }
+    });
+
 }
