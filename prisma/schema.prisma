@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Link {
+  id            String            @id @default(uuid())
+  code          String            @unique
+  targetUrl     String
+  userId        String?
+  expiresAt     DateTime?
+  maxClicks     Int?
+  webhookUrl    String?
+  webhookSecret String?
+  status        LinkStatus        @default(ACTIVE)
+  createdAt     DateTime          @default(now())
+  clicks        ClickEvent[]
+  webhooks      WebhookDelivery[]
+}
+
+model ClickEvent {
+  id        String            @id @default(uuid())
+  linkId    String
+  ip        String
+  country   String?
+  city      String?
+  userAgent String
+  referer   String?
+  clickedAt DateTime          @default(now())
+  link      Link              @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  webhooks  WebhookDelivery[]
+
+  @@index([linkId])
+}
+
+model WebhookDelivery {
+  id          String         @id @default(uuid())
+  linkId      String
+  clickId     String
+  payload     Json
+  status      DeliveryStatus @default(PENDING)
+  attempts    Int            @default(0)
+  nextRetryAt DateTime?
+  createdAt   DateTime       @default(now())
+  click       ClickEvent     @relation(fields: [clickId], references: [id], onDelete: Cascade)
+  link        Link           @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([linkId])
+  @@index([clickId])
+}
+
+model Task {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String?
+  completed   Boolean  @default(false)
+  state       String   @default("Pending")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+enum TaskState {
+  Pending
+  InProgress
+  Completed
+}
+
+enum LinkStatus {
+  ACTIVE
+  EXPIRED
+  DISABLED
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  FAILED
+}
