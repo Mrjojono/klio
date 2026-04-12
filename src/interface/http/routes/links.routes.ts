@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import QRCode from "qrcode";
 import {
     CreateLinkSchema,
     GetLinkStatsQuerySchema,
@@ -226,5 +227,28 @@ export async function linkRoutes(app: FastifyInstance) {
             req.log.error({ err }, "Error in redirect");
             return reply.status(500).send({ message: "Internal Server Error" });
         }
+    });
+
+    app.get("/links/:code/qr", async (req, reply) => {
+        const { code } = req.params as { code: string };
+
+        const link = await linkRepository.findByCode(code);
+        if (!link) {
+            return reply.status(404).send({ message: "Link not found" });
+        }
+
+        const baseUrl = process.env.PUBLIC_BASE_URL ?? "http://localhost:3000";
+        const fullUrl = `${baseUrl}/${link.code}`;
+
+        // Générer un buffer PNG
+        const pngBuffer = await QRCode.toBuffer(fullUrl, {
+            type: "png",
+            errorCorrectionLevel: "H",
+            margin: 2,
+            width: 256,
+        });
+
+        reply.header("Content-Type", "image/png");
+        return reply.send(pngBuffer);
     });
 }
