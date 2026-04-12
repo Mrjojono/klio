@@ -12,7 +12,7 @@ type LinkProps = {
     webhookUrl?: string | null;
     webhookSecret?: string | null;
     status: LinkState;
-    createdAt: Date;
+    createdAt?: Date;
 };
 
 class Link {
@@ -35,9 +35,9 @@ class Link {
         this.WebhookUrl = props.webhookUrl;
         this.WebhookSecret = props.webhookSecret;
         this.status = props.status;
-        this.createdAt = props.createdAt;
+        this.createdAt = props.createdAt ? new Date(props.createdAt) : new Date();
     }
-    // domain/entities/Link.ts
+
     cloneWith(partial: Partial<LinkProps>): Link {
         return new Link({
             id: this.id,

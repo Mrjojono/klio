@@ -1,16 +1,19 @@
+import fp from "fastify-plugin";
+import type { FastifyInstance } from "fastify";
 import { PrismaClient } from "@prisma/client";
-import Fastify from "fastify";
 
-export const prisma = new PrismaClient();
+declare module "fastify" {
+  interface FastifyInstance {
+    prisma: PrismaClient;
+  }
+}
 
-export function buildServer() {
-  const fastify = Fastify({ logger: true });
+const prisma = new PrismaClient();
 
-  fastify.decorate("prisma", prisma);
+export const prismaPlugin = fp(async (app: FastifyInstance) => {
+  app.decorate("prisma", prisma);
 
-  fastify.addHook("onClose", async () => {
+  app.addHook("onClose", async () => {
     await prisma.$disconnect();
   });
-
-  return fastify;
-}
+});

@@ -41,11 +41,10 @@ export class CreateLinkUseCase {
             targetUrl: input.targetUrl,
             //userId: input.userId ?? null,
             expiresAt: input.expiresAt ?? null,
-            maxClicks: input.maxClicks ?? null,
+            maxClicks: input.maxClicks ?? 10,
             webhookUrl: input.webhookUrl ?? null,
             webhookSecret: input.webhookSecret ?? null,
             status: LinkState.ACTIVE,
-            createdAt: new Date(),
         };
 
         const link = new Link(props);

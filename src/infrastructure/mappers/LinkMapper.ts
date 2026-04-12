@@ -27,7 +27,6 @@ export class LinkMapper {
             webhookUrl: link.WebhookUrl,
             webhookSecret: link.WebhookSecret,
             status: link.status,
-            createdAt: link.createdAt,
         };
     }
 }

@@ -1,24 +1,41 @@
-import Fastify from 'fastify'
-import { taskRoutes } from './interface/http/routes/task.routes'
-import {linkRoutes} from "./interface/http/routes/links.routes.ts";
-import { buildServer } from './infrastructure/plugins/prisma.plugin.ts'
+import Fastify from "fastify";
+import { prismaPlugin } from "./infrastructure/plugins/prisma.plugin";
+import { redisPlugin } from "./infrastructure/plugins/redis.plugin";
+import { taskRoutes } from "./interface/http/routes/task.routes";
+import { linkRoutes } from "./interface/http/routes/links.routes";
+import { webhookRoutes } from "./interface/http/routes/webhook.routes";
+// plus tard: import { redirectRoutes } from "./interface/http/routes/redirect.routes";
 
-const fastify = buildServer()
+export async function buildServer() {
+    const app = Fastify({ logger: true });
 
-fastify.get('/', function (request, reply) {
-    reply.send({ hello: 'world' })
-})
 
-fastify.register(taskRoutes)
-fastify.register(linkRoutes)
+    await app.register(prismaPlugin);
+    await app.register(redisPlugin);
 
-fastify.listen(
-    { port: Number(process.env.PORT) || 3000, host:"::" },
-    function (err, address) {
+
+    app.get("/", async (request, reply) => {
+        return { hello: "world" };
+    });
+
+    await app.register(taskRoutes);
+    await app.register(linkRoutes);
+    await app.register(webhookRoutes);
+    // await app.register(redirectRoutes);
+
+    return app;
+}
+
+
+const app = await buildServer();
+
+app.listen(
+    { port: Number(process.env.PORT) || 3000, host: "::" },
+    (err, address) => {
         if (err) {
-            fastify.log.error(err)
-            process.exit(1)
+            app.log.error(err);
+            process.exit(1);
         }
-        fastify.log.info(`Server is now listening on ${address}`)
-    }
-)
+        app.log.info(`Server is now listening on ${address}`);
+    },
+);

@@ -1,15 +1,61 @@
 import type { FastifyInstance } from "fastify";
 import {
     CreateLinkSchema,
+    GetLinkStatsQuerySchema,
     UpdateLinkSchema,
     UpdateLinkStatusSchema,
 } from "../schemas/link.schema";
 import { CreateLinkUseCase } from "../../../application/use-cases/link/CreateLink.ts";
+import { GetLinkStatsUseCase } from "../../../application/use-cases/link/GetLinkStats";
 import { PrismaLinkRepository } from "../../../infrastructure/repositories/PrismaLinkRepository";
+import { BullMQJobQueue } from "../../../infrastructure/queue/BullMQJobQueue";
+import {RedirectLinkUseCase} from "../../../application/use-cases/link/RedirectLink.ts";
+import {PrismaClickRepository} from "../../../infrastructure/repositories/PrismaClickRepository.ts";
+import { PrismaWebhookRepository } from "../../../infrastructure/repositories/PrismaWebhookRepository";
+import type { Link } from "../../../domain/entities/Link";
+
+type LinkResponse = {
+    id: string;
+    code: string;
+    targetUrl: string;
+    expiresAt: Date | null | undefined;
+    maxClicks: number | null;
+    webhookUrl: string | null | undefined;
+    webhookConfigured: boolean;
+    status: string;
+};
+
+function toLinkResponse(link: Link): LinkResponse {
+    return {
+        id: link.id,
+        code: link.code,
+        targetUrl: link.targetUrl,
+        expiresAt: link.expiresAt,
+        maxClicks: link.maxClicks,
+        webhookUrl: link.WebhookUrl,
+        webhookConfigured: Boolean(link.WebhookUrl && link.WebhookSecret),
+        status: link.status,
+    };
+}
 
 export async function linkRoutes(app: FastifyInstance) {
     const linkRepository = new PrismaLinkRepository(app.prisma);
+    const clickRepo = new PrismaClickRepository(app.prisma);
+    const webhookRepo = new PrismaWebhookRepository(app.prisma);
+    const jobQueue = new BullMQJobQueue();
+
+    const redirectLinkUseCase = new RedirectLinkUseCase(
+        linkRepository,
+        clickRepo,
+        jobQueue,
+    );
     const createLinkUseCase = new CreateLinkUseCase(linkRepository);
+    const getLinkStatsUseCase = new GetLinkStatsUseCase(
+        linkRepository,
+        clickRepo,
+        webhookRepo,
+    );
+
 
 
     app.post("/links", async (req, reply) => {
@@ -18,7 +64,7 @@ export async function linkRoutes(app: FastifyInstance) {
         const input = {
             targetUrl: data.targetUrl,
             expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
-            maxClicks: data.maxClicks ?? null,
+            maxClicks: data.maxClicks,
             webhookUrl: data.webhookUrl ?? null,
             webhookSecret: data.webhookSecret ?? null,
             // plus tard: userId: req.user.id,
@@ -26,7 +72,7 @@ export async function linkRoutes(app: FastifyInstance) {
 
         try {
             const link = await createLinkUseCase.execute(input);
-            return reply.status(201).send(link);
+            return reply.status(201).send(toLinkResponse(link));
         } catch (error) {
             req.log.error({ err: error }, "Error creating link");
             return reply.status(500).send({ message: "Internal Server Error" });
@@ -37,7 +83,7 @@ export async function linkRoutes(app: FastifyInstance) {
     app.get("/links", async (req, reply) => {
         try {
             const links = await linkRepository.findAll();
-            return reply.send(links);
+            return reply.send(links.map(toLinkResponse));
         } catch (error) {
             req.log.error({ err: error }, "Error fetching all links");
             return reply.status(500).send({ message: "Internal Server Error" });
@@ -55,7 +101,7 @@ export async function linkRoutes(app: FastifyInstance) {
                 return reply.status(404).send({ message: "Link not found" });
             }
 
-            return reply.send(link);
+            return reply.send(toLinkResponse(link));
         } catch (error) {
             req.log.error({ err: error }, "Error fetching link by code");
             return reply.status(500).send({ message: "Internal Server Error" });
@@ -84,7 +130,7 @@ export async function linkRoutes(app: FastifyInstance) {
             });
 
             const saved = await linkRepository.updateLink(id, updatedLink);
-            return reply.send(saved);
+            return reply.send(toLinkResponse(saved));
         } catch (error) {
             req.log.error({ err: error }, "Error updating link");
             return reply.status(500).send({ message: "Internal Server Error" });
@@ -124,6 +170,60 @@ export async function linkRoutes(app: FastifyInstance) {
             return reply.status(204).send();
         } catch (error) {
             req.log.error({ err: error }, "Error deleting link");
+            return reply.status(500).send({ message: "Internal Server Error" });
+        }
+    });
+
+    app.get("/links/:id/stats", async (req, reply) => {
+        const { id } = req.params as { id: string };
+        const query = GetLinkStatsQuerySchema.parse(req.query);
+
+        try {
+            const stats = await getLinkStatsUseCase.execute({
+                linkId: id,
+                recentWebhookLimit: query.webhookLimit,
+            });
+            return reply.send(stats);
+        } catch (error: any) {
+            if (error.message === "LINK_NOT_FOUND") {
+                return reply.status(404).send({ message: "Link not found" });
+            }
+            req.log.error({ err: error }, "Error getting link stats");
+            return reply.status(500).send({ message: "Internal Server Error" });
+        }
+    });
+
+    app.get("/:code", async (req, reply) => {
+        const { code } = req.params as { code: string };
+
+        const ip =
+            (req.headers["x-forwarded-for"] as string) ||
+            req.socket.remoteAddress ||
+            "0.0.0.0";
+
+        const userAgent = (req.headers["user-agent"] as string) || "unknown";
+        const referer = (req.headers["referer"] as string) || null;
+
+        try {
+            const result = await redirectLinkUseCase.execute({
+                code,
+                ip,
+                userAgent,
+                referer,
+            });
+
+            return reply.redirect(result.targetUrl, 302);
+        } catch (err: any) {
+            if (
+                err.message === "LINK_NOT_FOUND" ||
+                err.message === "LINK_NOT_ACTIVE" ||
+                err.message === "LINK_EXPIRED" ||
+                err.message === "LINK_MAX_CLICKS_REACHED"
+            ) {
+                return reply.status(404).send({ message: "Link not available" });
+            }
+
+            req.log.error({ err }, "Error in redirect");
             return reply.status(500).send({ message: "Internal Server Error" });
         }
     });

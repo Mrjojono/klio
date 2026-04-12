@@ -21,6 +21,11 @@ export const UpdateLinkStatusSchema = z.object({
     status: z.nativeEnum(LinkState),
 });
 
+export const GetLinkStatsQuerySchema = z.object({
+    webhookLimit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
 export type CreateLinkDTO = z.infer<typeof CreateLinkSchema>;
 export type UpdateLinkDTO = z.infer<typeof UpdateLinkSchema>;
 export type UpdateLinkStatusDTO = z.infer<typeof UpdateLinkStatusSchema>;
+export type GetLinkStatsQueryDTO = z.infer<typeof GetLinkStatsQuerySchema>;

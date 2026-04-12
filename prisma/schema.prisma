@@ -13,7 +13,7 @@ model Link {
   targetUrl     String
   userId        String?
   expiresAt     DateTime?
-  maxClicks     Int?
+  maxClicks     Int?              @default(10)
   webhookUrl    String?
   webhookSecret String?
   status        LinkStatus        @default(ACTIVE)

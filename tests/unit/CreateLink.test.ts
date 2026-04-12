@@ -62,4 +62,15 @@ describe("CreateLinkUseCase", () => {
         expect(linkRepository.findByCode).toHaveBeenCalledTimes(2);
         expect(link.code).toHaveLength(8);
     });
+
+    it("applique maxClicks=10 si non fourni", async () => {
+        const input = { targetUrl: "https://example.com" };
+
+        linkRepository.findByCode.mockResolvedValue(null);
+        linkRepository.createLink.mockImplementation(async (link: Link) => link);
+
+        const link = await useCase.execute(input as any);
+
+        expect(link.maxClicks).toBe(10);
+    });
 });
