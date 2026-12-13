@@ -58,15 +58,33 @@ model ClickEvent {
   country        String?
   countryCode    String?
   city           String?
+  /// Région / état (subdivision ISO).
+  region         String?
+  /// Fuseau horaire IANA déduit de l'IP (heure locale du clic).
+  timezone       String?
+  /// Système autonome du réseau d'origine (FAI, entreprise, hébergeur).
+  asn            Int?
+  asOrg          String?
+  /// isp | mobile | hosting | proxy : un clic « hosting » vient presque toujours d'un scanner.
+  network        String?
+  /// Première langue de l'en-tête Accept-Language (ex. fr-FR).
+  language       String?
   userAgent      String
   browser        String?
+  browserVersion String?
   os             String?
+  osVersion      String?
   device         String?
+  /// Fabricant et modèle quand le navigateur les donne (ex. Apple iPhone).
+  deviceModel    String?
   referer        String?
   refererHost    String?
   isBot          Boolean   @default(false)
   destinationUrl String?
   variant        String?
+  utmSource      String?
+  utmMedium      String?
+  utmCampaign    String?
   clickedAt      DateTime  @default(now())
   enrichedAt     DateTime?
   anchorId       String?

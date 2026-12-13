@@ -137,7 +137,7 @@ export class UrlScanner implements UrlAssessor {
                 source: "klio",
                 code: "scan_incomplete",
                 score: 0,
-                detail: `vérifications non terminées : ${incomplete.join(", ")}`,
+                detail: `checks not completed: ${incomplete.join(", ")}`,
             });
             verdict = "WARN";
         }
@@ -245,14 +245,14 @@ export class UrlScanner implements UrlAssessor {
         const first = hostOfUrl(chain.hops[0]!.url);
         const last = hostOfUrl(chain.finalUrl);
         if (first && last && isShortenerHost(first) && chain.hops.length > 1 && isShortenerHost(last)) {
-            signals.push({ source: "redirects", code: "nested_shortener", score: 15, detail: "raccourcisseur dans un raccourcisseur" });
+            signals.push({ source: "redirects", code: "nested_shortener", score: 15, detail: "shortener inside a shortener" });
         }
         if (chain.internal && chain.hops.length > 1) {
             signals.push({
                 source: "redirects",
                 code: "redirect_to_internal",
                 score: 40,
-                detail: "un site externe redirige vers le réseau interne",
+                detail: "an external site redirects to the internal network",
             });
         }
 
@@ -270,7 +270,7 @@ export class UrlScanner implements UrlAssessor {
 function ageSignal(domain: string, registeredAt: Date | null): Signal | null {
     if (!registeredAt) return null;
     const days = Math.floor((Date.now() - registeredAt.getTime()) / DAY_MS);
-    if (days < 7) return { source: "domain_age", code: "very_new_domain", score: 45, detail: `${domain} créé il y a ${days} j` };
-    if (days < 30) return { source: "domain_age", code: "new_domain", score: 25, detail: `${domain} créé il y a ${days} j` };
+    if (days < 7) return { source: "domain_age", code: "very_new_domain", score: 45, detail: `${domain} registered ${days} days ago` };
+    if (days < 30) return { source: "domain_age", code: "new_domain", score: 25, detail: `${domain} registered ${days} days ago` };
     return null;
 }

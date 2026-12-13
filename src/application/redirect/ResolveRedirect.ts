@@ -28,7 +28,24 @@ export type RedirectInput = {
     password?: string;
     /** Jeton d'acquittement d'un avertissement de sécurité. */
     ack?: string;
+    /** Première langue de l'en-tête Accept-Language, déjà validée. */
+    language?: string | null;
+    /** Pays donné par le CDN devant Klio (CF-IPCountry…), seulement derrière un proxy de confiance. */
+    edgeCountryCode?: string | null;
 };
+
+const REGION_NAMES = new Intl.DisplayNames(["en"], { type: "region" });
+
+function edgeGeo(code: string | null | undefined): GeoData | null {
+    if (!code || !/^[A-Z]{2}$/.test(code) || code === "XX" || code === "T1") return null;
+    let country: string | null = null;
+    try {
+        country = REGION_NAMES.of(code) ?? null;
+    } catch {
+        return null;
+    }
+    return { country, countryCode: code, city: null };
+}
 
 export type RedirectOutcome =
     | { kind: "redirect"; url: string; clickId: string }
@@ -39,6 +56,11 @@ export type RedirectOutcome =
 
 /** Paramètre ajouté à la destination quand le suivi des conversions est actif. */
 export const CLICK_ID_PARAM = "klio_id";
+
+function utm(value: string | undefined): string | null {
+    const v = value?.trim();
+    return v ? v.slice(0, 200) : null;
+}
 
 export class ResolveRedirectUseCase {
     constructor(
@@ -68,8 +90,12 @@ export class ResolveRedirectUseCase {
             }
         }
 
-        const ua = this.userAgents.parse(input.userAgent);
-        const geo = this.geo.lookupSync(input.ip);
+        const parsed = this.userAgents.parse(input.userAgent);
+        const located = this.geo.lookupSync(input.ip);
+        const edge = edgeGeo(input.edgeCountryCode);
+        const geo: GeoData | null = located?.countryCode ? located : edge ? { ...located, ...edge } : located;
+        // Un clic depuis un centre de données vient d'un scanner (Safe Links, Proofpoint…) : traité comme robot.
+        const ua = geo?.network === "hosting" ? { ...parsed, isBot: true } : parsed;
 
         // Les robots d'aperçu (Slack, WhatsApp, X…) reçoivent la carte personnalisée
         // et ne consomment pas de clic.
@@ -177,15 +203,27 @@ export class ResolveRedirectUseCase {
             country: geo?.country ?? null,
             countryCode: geo?.countryCode ?? null,
             city: geo?.city ?? null,
+            region: geo?.region ?? null,
+            timezone: geo?.timezone ?? null,
+            asn: geo?.asn ?? null,
+            asOrg: geo?.asOrg ?? null,
+            network: geo?.network ?? null,
+            language: input.language ?? null,
             userAgent: input.userAgent,
             browser: ua.browser,
+            browserVersion: ua.browserVersion,
             os: ua.os,
+            osVersion: ua.osVersion,
             device: ua.device,
+            deviceModel: ua.deviceModel,
             referer: input.referer,
             refererHost: hostOf(input.referer),
-            isBot: ua.isBot,
+            isBot: ua.isBot || geo?.network === "hosting",
             destinationUrl,
             variant,
+            utmSource: utm(input.query.utm_source),
+            utmMedium: utm(input.query.utm_medium),
+            utmCampaign: utm(input.query.utm_campaign),
             clickedAt: now,
         };
     }

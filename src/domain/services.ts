@@ -47,7 +47,12 @@ export interface IGeoLocator {
 
 export type ParsedUserAgent = {
     browser: string | null;
+    /** Version majeure (ex. « 131 ») : suffisante pour l'analyse, moins identifiante. */
+    browserVersion: string | null;
     os: string | null;
+    osVersion: string | null;
+    /** Fabricant et modèle quand l'agent les donne (ex. « Apple iPhone »). */
+    deviceModel: string | null;
     /** Clé normalisée pour le routage (ios, android, windows, macos, linux…). */
     osKey: string | null;
     device: DeviceType;

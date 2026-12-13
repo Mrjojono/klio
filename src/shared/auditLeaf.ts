@@ -2,7 +2,7 @@ import { encodeAbiParameters, keccak256, parseAbiParameters, toBytes, type Hex }
 
 export const AUDIT_LEAF_ENCODING =
     'keccak256(keccak256(abi.encode(string "klio.audit.v1", string entryId, string kind, string subjectId, uint64 occurredAtMs, bytes32 payloadDigest)))';
-export const AUDIT_DIGEST_ENCODING = "keccak256(utf8(JSON canonique : clés triées, sans espaces))";
+export const AUDIT_DIGEST_ENCODING = "keccak256(utf8(canonical JSON: sorted keys, no whitespace))";
 
 const TAG = "klio.audit.v1";
 const PARAMS = parseAbiParameters("string, string, string, string, uint64, bytes32");

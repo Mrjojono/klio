@@ -41,6 +41,18 @@ export function fillGaps(rows: TimeBucket[], from: Date, to: Date, interval: Int
     return out;
 }
 
+/** Valide la période et choisit l'intervalle (heure si ≤ 3 jours, sinon jour). */
+export function resolveRange(from: Date, to: Date, requested?: Interval) {
+    if (from >= to) throw new BusinessRuleError("INVALID_RANGE", "from must be before to");
+    const span = to.getTime() - from.getTime();
+    let interval: Interval = requested ?? (span <= 3 * DAY ? "hour" : "day");
+    if (interval === "hour" && span / HOUR > MAX_BUCKETS) interval = "day";
+    if (span / (interval === "hour" ? HOUR : DAY) > MAX_BUCKETS) {
+        throw new BusinessRuleError("RANGE_TOO_LARGE", `At most ${MAX_BUCKETS} buckets`);
+    }
+    return { from, to, interval };
+}
+
 export class GetLinkStatsUseCase {
     constructor(
         private readonly links: ILinkRepository,
@@ -51,17 +63,7 @@ export class GetLinkStatsUseCase {
     async execute(input: GetLinkStatsInput, now = new Date()) {
         const link = await resolveLink(this.links, input.ref);
 
-        const to = input.to ?? now;
-        const from = input.from ?? link.createdAt;
-        if (from >= to) throw new BusinessRuleError("INVALID_RANGE", "from must be before to");
-
-        const span = to.getTime() - from.getTime();
-        let interval: Interval = input.interval ?? (span <= 3 * DAY ? "hour" : "day");
-        if (interval === "hour" && span / HOUR > MAX_BUCKETS) interval = "day";
-        if (span / (interval === "hour" ? HOUR : DAY) > MAX_BUCKETS) {
-            throw new BusinessRuleError("RANGE_TOO_LARGE", `At most ${MAX_BUCKETS} buckets`);
-        }
-
+        const { from, to, interval } = resolveRange(input.from ?? link.createdAt, input.to ?? now, input.interval);
         const range = { from, to, includeBots: input.includeBots ?? false };
         const limit = input.breakdownLimit ?? 10;
 

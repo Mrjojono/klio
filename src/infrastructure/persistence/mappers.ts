@@ -7,7 +7,7 @@ import type {
     WebhookDelivery as PrismaDelivery,
 } from "@prisma/client";
 import { AnchorStatus, type Anchor } from "../../domain/entities/Anchor";
-import type { ClickEvent } from "../../domain/entities/ClickEvent";
+import type { ClickEvent, NetworkType } from "../../domain/entities/ClickEvent";
 import { ConversionType, type Conversion } from "../../domain/entities/Conversion";
 import { Link, LinkStatus } from "../../domain/entities/Link";
 import {
@@ -68,7 +68,7 @@ export function linkData(link: Link) {
 }
 
 export function toClick(row: PrismaClick): ClickEvent {
-    return { ...row };
+    return { ...row, network: row.network as NetworkType | null };
 }
 
 export function toDelivery(row: PrismaDelivery): WebhookDelivery {

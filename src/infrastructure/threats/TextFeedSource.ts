@@ -69,7 +69,7 @@ export class TextFeedSource implements ISyncableThreatSource {
                 code: "listed_in_feed",
                 critical: true,
                 score: 100,
-                detail: `${key} figure dans ${this.name.slice(5)}`,
+                detail: `${key} is listed in ${this.name.slice(5)}`,
             }));
     }
 }

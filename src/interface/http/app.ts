@@ -59,7 +59,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
                 title: "Klio API",
                 version: "2.0.0",
                 description:
-                    "Liens courts avec traçage des clics, webhooks, conversions, statistiques vérifiables (ancrage Merkle on-chain) et protection anti-phishing (analyse au clic, liens protégés dans les e-mails, vérificateur, campagnes de sensibilisation).",
+                    "Short links with click tracing, webhooks, conversions, verifiable statistics (on-chain Merkle anchoring) and anti-phishing protection (click-time scanning, protected links in e-mails, link checker, awareness campaigns).",
             },
             servers: [{ url: c.env.PUBLIC_BASE_URL }],
             components: {
@@ -72,7 +72,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
     await app.register(swaggerUi, { routePrefix: "/docs" });
 
     if (!c.env.ADMIN_API_KEY) {
-        c.logger.warn("ADMIN_API_KEY non défini : l'API de gestion /api est accessible sans authentification");
+        c.logger.warn("ADMIN_API_KEY is not set: the /api management API is open without authentication");
     }
 
     const sessions = c.env.ADMIN_API_KEY ? new Sessions(c.env.ADMIN_API_KEY) : null;

@@ -115,6 +115,11 @@ export const LinkStatsResponse = z.object({
         device: Breakdown,
         refererHost: Breakdown,
         variant: Breakdown,
+        region: Breakdown,
+        language: Breakdown,
+        asOrg: Breakdown,
+        network: Breakdown,
+        utmSource: Breakdown,
     }),
     conversions: z.object({
         totals: z.array(z.object({ type: z.string(), count: z.number(), currency: z.string().nullable(), amount: z.number() })),
@@ -141,15 +146,27 @@ export const ClickResponse = z.object({
     country: z.string().nullable(),
     countryCode: z.string().nullable(),
     city: z.string().nullable(),
+    region: z.string().nullable(),
+    timezone: z.string().nullable(),
+    asn: z.number().nullable(),
+    asOrg: z.string().nullable(),
+    network: z.enum(["isp", "mobile", "hosting", "proxy"]).nullable().describe("hosting: data center, almost always an automated scanner"),
+    language: z.string().nullable(),
     userAgent: z.string().nullable(),
     browser: z.string().nullable(),
+    browserVersion: z.string().nullable(),
     os: z.string().nullable(),
+    osVersion: z.string().nullable(),
     device: z.string().nullable(),
+    deviceModel: z.string().nullable(),
     referer: z.string().nullable(),
     refererHost: z.string().nullable(),
     isBot: z.boolean(),
     destinationUrl: z.string().nullable(),
     variant: z.string().nullable(),
+    utmSource: z.string().nullable(),
+    utmMedium: z.string().nullable(),
+    utmCampaign: z.string().nullable(),
     anchored: z.boolean(),
 });
 export const ClickPageResponse = Page(ClickResponse);
@@ -229,3 +246,204 @@ export const AuditPageResponse = Page(
         anchorId: z.string().nullable(),
     }),
 );
+
+// --- Tableau de bord ----------------------------------------------------------------------
+
+const Bucket = z.object({ bucket: DateTime, clicks: z.number(), uniqueVisitors: z.number() });
+
+export const OverviewResponse = z.object({
+    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(["hour", "day"]) }),
+    summary: LinkStatsResponse.shape.summary,
+    previous: z.object({ clicks: z.number(), uniqueVisitors: z.number() }),
+    timeseries: z.array(Bucket),
+    links: z.object({ total: z.number(), active: z.number(), disabled: z.number(), expired: z.number(), blocked: z.number() }),
+    topLinks: z.array(
+        z.object({ linkId: z.string(), code: z.string(), targetUrl: z.string(), clicks: z.number(), uniqueVisitors: z.number() }),
+    ),
+    breakdowns: z.object({
+        country: Breakdown,
+        device: Breakdown,
+        browser: Breakdown,
+        os: Breakdown,
+        refererHost: Breakdown,
+        language: Breakdown,
+        asOrg: Breakdown,
+        network: Breakdown,
+    }),
+});
+
+/** Tâche mise en file (202). */
+export const QueuedResponse = z.object({ queued: z.literal(true) });
+
+// --- Webhooks et conversions --------------------------------------------------------------
+
+export const DeliveryResponse = z.object({
+    id: z.string(),
+    event: z.string(),
+    clickId: z.string().nullable(),
+    status: z.enum(["PENDING", "DELIVERED", "FAILED"]),
+    attempts: z.number(),
+    lastStatusCode: z.number().nullable(),
+    lastError: z.string().nullable(),
+    deliveredAt: NullableDate,
+    createdAt: DateTime,
+    payload: z.record(z.string(), z.unknown()),
+});
+export const DeliveryPageResponse = Page(DeliveryResponse);
+
+export const ConversionResponse = z.object({
+    id: z.string(),
+    linkId: z.string(),
+    clickId: z.string(),
+    type: z.enum(["LEAD", "SALE", "CUSTOM"]),
+    name: z.string().nullable(),
+    amount: z.number().nullable(),
+    currency: z.string().nullable(),
+    externalId: z.string().nullable(),
+    metadata: z.record(z.string(), z.unknown()).nullable(),
+    createdAt: DateTime,
+});
+export const ConversionPageResponse = Page(ConversionResponse);
+
+// --- Ancrage, flux de menaces, registre --------------------------------------------------
+
+export const AnchorResponse = z.object({
+    id: z.string(),
+    merkleRoot: z.string(),
+    leafCount: z.number(),
+    fromClickedAt: NullableDate,
+    toClickedAt: NullableDate,
+    status: z.string(),
+    chainId: z.number().nullable(),
+    contractAddress: z.string().nullable(),
+    txHash: z.string().nullable(),
+    blockNumber: z.string().nullable(),
+    anchoredAt: NullableDate,
+    explorerUrl: z.string().nullable(),
+    error: z.string().nullable(),
+    auditCount: z.number(),
+    createdAt: DateTime,
+});
+export const AnchorPageResponse = Page(AnchorResponse);
+
+export const FeedsResponse = z.object({
+    feeds: z.array(z.object({ name: z.string(), entries: z.number(), syncedAt: z.string().nullable() })),
+});
+
+const RegistryConfigured = z.object({
+    configured: z.literal(true),
+    chainId: z.number(),
+    contractAddress: z.string(),
+    owner: z.string(),
+    pendingOwner: z.string().nullable(),
+    anchorer: z.string(),
+    anchorerEnabled: z.boolean(),
+    ownerIsHotKey: z.boolean(),
+    watchedUpToBlock: z.string().nullable(),
+});
+/** `configured: false` : aucun contrat, racines horodatées en base seulement. */
+export const RegistryResponse = z.discriminatedUnion("configured", [
+    RegistryConfigured,
+    z.object({ configured: z.literal(false) }),
+]);
+
+export const ScanLinkResponse = z.object({
+    link: LinkResponse,
+    blocked: z.boolean(),
+    riskScore: z.number().nullable(),
+    scans: z.array(ScanResponse),
+});
+
+// --- Signalements --------------------------------------------------------------------------
+
+/** Sans ipHash ni contact : le contact du signaleur reste en base, pas dans la console. */
+export const AbuseReportPageResponse = Page(
+    z.object({
+        id: z.string(),
+        linkId: z.string(),
+        reason: z.enum(["phishing", "malware", "spam", "scam", "other"]),
+        details: z.string().nullable(),
+        status: z.enum(["OPEN", "DISMISSED", "ACTIONED"]),
+        resolution: z.string().nullable(),
+        createdAt: DateTime,
+        resolvedAt: NullableDate,
+    }),
+);
+export const ResolveAbuseResponse = z.object({ resolved: z.number() });
+
+// --- Campagnes -----------------------------------------------------------------------------
+
+export const CampaignResponse = z.object({
+    id: z.string(),
+    name: z.string(),
+    status: z.enum(["DRAFT", "RUNNING", "ENDED"]),
+    subject: z.string(),
+    fromName: z.string(),
+    fromEmail: z.string(),
+    trainingUrl: z.string().nullable(),
+    anonymized: z.boolean(),
+    authorizedBy: z.string(),
+    employeesInformedAt: DateTime,
+    createdAt: DateTime,
+    launchedAt: NullableDate,
+    endedAt: NullableDate,
+});
+export const CampaignPageResponse = Page(CampaignResponse);
+
+const CampaignCounts = z.object({
+    targets: z.number(),
+    sent: z.number(),
+    opened: z.number(),
+    clicked: z.number(),
+    reported: z.number(),
+});
+
+export const CampaignDetailResponse = CampaignResponse.extend({
+    stats: CampaignCounts.extend({
+        byDepartment: z.array(CampaignCounts.extend({ department: z.string().nullable() })),
+        rates: z.object({ opened: z.number(), clicked: z.number(), reported: z.number() }),
+    }),
+});
+
+export const CampaignTargetPageResponse = Page(
+    z.object({
+        id: z.string(),
+        campaignId: z.string(),
+        email: z.string(),
+        firstName: z.string().nullable(),
+        department: z.string().nullable(),
+        sentAt: NullableDate,
+        sendError: z.string().nullable(),
+        openedAt: NullableDate,
+        clickedAt: NullableDate,
+        clickCount: z.number(),
+        reportedAt: NullableDate,
+        createdAt: DateTime,
+    }),
+);
+export const AddTargetsResponse = z.object({ added: z.number() });
+export const LaunchResponse = z.object({ queued: z.number() });
+
+export const AuditProofResponse = z.object({
+    leafEncoding: z.string(),
+    digestEncoding: z.string(),
+    entry: z.object({
+        id: z.string(),
+        kind: z.string(),
+        subjectType: z.string(),
+        subjectId: z.string(),
+        occurredAt: DateTime,
+        occurredAtMs: z.number(),
+        payload: z.record(z.string(), z.unknown()),
+        payloadDigest: z.string(),
+    }),
+    leaf: z.string(),
+    leafIndex: z.number(),
+    proof: z.array(z.string()),
+    root: z.string(),
+    payloadIntact: z.boolean(),
+    entryIntact: z.boolean(),
+    validProof: z.boolean(),
+    onChain: z.object({ anchoredAt: NullableDate, verified: z.boolean() }).nullable(),
+    anchor: AnchorResponse,
+});

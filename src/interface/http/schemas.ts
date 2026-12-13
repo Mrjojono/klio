@@ -37,15 +37,15 @@ export const RoutingSchema = z
             .max(10)
             .optional(),
     })
-    .describe("Routage : règles pays/appareil/OS (première qui correspond) puis variantes A/B pondérées");
+    .describe("Routing: country/device/OS rules (first match wins), then weighted A/B variants");
 
 const Tags = z.array(z.string().trim().min(1).max(50)).max(20);
 const Text = (max: number) => z.string().trim().min(1).max(max);
 
 export const CreateLinkBody = z.object({
     targetUrl: HttpUrl,
-    alias: z.string().optional().describe("Code personnalisé, 3 à 64 caractères [A-Za-z0-9_-]"),
-    title: Text(200).optional().describe("Titre de l'aperçu (Open Graph) montré aux réseaux sociaux"),
+    alias: z.string().optional().describe("Custom code, 3 to 64 characters [A-Za-z0-9_-]"),
+    title: Text(200).optional().describe("Preview title (Open Graph) shown by social networks"),
     description: Text(500).optional(),
     imageUrl: HttpUrl.optional(),
     tags: Tags.optional(),
@@ -65,7 +65,7 @@ export const CreateLinkBody = z.object({
     expiresAt: IsoDate.optional(),
     maxClicks: z.number().int().positive().optional(),
     webhookUrl: HttpUrl.optional(),
-    webhookSecret: z.string().min(16).max(200).optional().describe("Généré automatiquement si absent"),
+    webhookSecret: z.string().min(16).max(200).optional().describe("Generated automatically when omitted"),
 });
 
 export const BulkCreateBody = z.object({ links: z.array(CreateLinkBody).min(1).max(100) });
@@ -85,9 +85,9 @@ export const UpdateLinkBody = z
         maxClicks: z.number().int().positive().nullable().optional(),
         status: z.enum(LinkStatus).optional(),
     })
-    .describe("Champ absent : inchangé. Champ à null : effacé.");
+    .describe("Omitted field: unchanged. Field set to null: cleared.");
 
-export const LinkParams = z.object({ ref: z.string().min(1).max(64).describe("id (UUID) ou code court") });
+export const LinkParams = z.object({ ref: z.string().min(1).max(64).describe("id (UUID) or short code") });
 
 const Limit = (max: number, dflt: number) => z.coerce.number().int().min(1).max(max).default(dflt);
 
@@ -127,12 +127,12 @@ export const WebhookBody = z.object({
 });
 
 export const ConversionBody = z.object({
-    clickId: z.uuid().describe("Valeur du paramètre klio_id reçu sur la page de destination"),
+    clickId: z.uuid().describe("Value of the klio_id parameter received on the destination page"),
     type: z.enum(ConversionType),
     name: Text(100).optional(),
-    amount: z.number().int().min(0).optional().describe("En unités mineures (centimes)"),
+    amount: z.number().int().min(0).optional().describe("In minor units (cents)"),
     currency: z.string().length(3).optional(),
-    externalId: Text(200).optional().describe("Identifiant côté client : rend l'appel idempotent"),
+    externalId: Text(200).optional().describe("Client-side identifier: makes the call idempotent"),
     metadata: z.record(z.string(), z.unknown()).optional(),
 });
 
@@ -153,13 +153,13 @@ export const VerifyBody = z.object({
 
 export const ReportQuery = z.object({ limit: Limit(5_000, 1_000), cursor: z.string().optional() });
 
-export const EventsQuery = z.object({ link: z.string().optional().describe("id ou code : filtre sur un lien") });
+export const EventsQuery = z.object({ link: z.string().optional().describe("id or code: filter on one link") });
 
 // --- Sécurité ----------------------------------------------------------------------
 
 export const CheckBody = z.object({
     url: HttpUrl,
-    screenshot: z.boolean().default(true).describe("Capture d'écran (nécessite SCREENSHOT_URL)"),
+    screenshot: z.boolean().default(true).describe("Screenshot (requires SCREENSHOT_URL)"),
 });
 
 export const CheckBatchBody = z.object({
@@ -206,10 +206,10 @@ export const CampaignBody = z.object({
     fromEmail: z.email(),
     html: z.string().min(1).max(200_000).describe("Variables : {{firstName}} {{email}} {{department}} {{link}} {{trackingPixel}}"),
     text: z.string().max(100_000).optional(),
-    trainingUrl: HttpUrl.optional().describe("Page de formation externe ; sinon page intégrée"),
-    anonymized: z.boolean().default(true).describe("Résultats agrégés uniquement (recommandé)"),
-    authorizedBy: Text(200).describe("Qui a autorisé l'exercice (direction, RSSI)"),
-    employeesInformedAt: IsoDate.describe("Date à laquelle les employés ont été informés des exercices"),
+    trainingUrl: HttpUrl.optional().describe("External training page; otherwise the built-in page"),
+    anonymized: z.boolean().default(true).describe("Aggregated results only (recommended)"),
+    authorizedBy: Text(200).describe("Who authorized the exercise (management, CISO)"),
+    employeesInformedAt: IsoDate.describe("Date employees were informed that exercises take place"),
 });
 
 export const CampaignTargetsBody = z.object({
@@ -239,5 +239,5 @@ export const AuditQuery = PageQuery.extend({
             "registry.alert",
         ])
         .optional(),
-    subjectId: z.string().max(200).optional().describe("id du lien, de l'analyse, du signalement…"),
+    subjectId: z.string().max(200).optional().describe("id of the link, scan, report…"),
 });

@@ -1,5 +1,13 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import type { Container } from "../../../container";
+import {
+    AddTargetsResponse,
+    CampaignDetailResponse,
+    CampaignPageResponse,
+    CampaignResponse,
+    CampaignTargetPageResponse,
+    LaunchResponse,
+} from "../responses";
 import { CampaignBody, CampaignTargetsBody, IdParams, PageQuery } from "../schemas";
 
 const tags = ["campaigns"];
@@ -32,23 +40,24 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags,
-                    summary: "Créer une campagne (brouillon)",
+                    summary: "Create a campaign (draft)",
                     description:
-                        "Exige une autorisation nommée et la date d'information des employés. Le lien mène à une page de formation : aucun identifiant n'est jamais collecté.",
+                        "Requires a named authorization and the date employees were informed. The link leads to a training page: no credentials are ever collected.",
                     body: CampaignBody,
+                    response: { 201: CampaignResponse },
                 },
             },
             async (req, reply) => reply.code(201).send(presentCampaign(await admin.create(req.body))),
         );
 
-        app.get("/campaigns", { schema: { tags, querystring: PageQuery } }, async (req) => {
+        app.get("/campaigns", { schema: { tags, summary: "List campaigns", querystring: PageQuery, response: { 200: CampaignPageResponse } } }, async (req) => {
             const page = await admin.list(req.query);
             return { items: page.items.map(presentCampaign), nextCursor: page.nextCursor };
         });
 
         app.get(
             "/campaigns/:id",
-            { schema: { tags, summary: "Campagne et statistiques (taux par service)", params: IdParams } },
+            { schema: { tags, summary: "Campaign and statistics (rates by department)", params: IdParams, response: { 200: CampaignDetailResponse } } },
             async (req) => {
                 const { campaign, stats } = await admin.get(req.params.id);
                 const rate = (n: number) => (stats.sent ? Math.round((n / stats.sent) * 1000) / 10 : 0);
@@ -64,7 +73,7 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.post(
             "/campaigns/:id/targets",
-            { schema: { tags, summary: "Ajouter des destinataires", params: IdParams, body: CampaignTargetsBody } },
+            { schema: { tags, summary: "Add recipients", params: IdParams, body: CampaignTargetsBody, response: { 200: AddTargetsResponse } } },
             async (req) =>
                 admin.addTargets(
                     req.params.id,
@@ -81,9 +90,10 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags,
-                    summary: "Résultats individuels (refusé si la campagne est anonymisée)",
+                    summary: "Individual results (refused when the campaign is anonymized)",
                     params: IdParams,
                     querystring: PageQuery,
+                    response: { 200: CampaignTargetPageResponse },
                 },
             },
             async (req) => {
@@ -95,13 +105,13 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
             },
         );
 
-        app.post("/campaigns/:id/launch", { schema: { tags, params: IdParams } }, async (req) => admin.launch(req.params.id));
+        app.post("/campaigns/:id/launch", { schema: { tags, summary: "Send the exercise e-mails", params: IdParams, response: { 200: LaunchResponse } } }, async (req) => admin.launch(req.params.id));
 
-        app.post("/campaigns/:id/end", { schema: { tags, params: IdParams } }, async (req) =>
+        app.post("/campaigns/:id/end", { schema: { tags, summary: "End the campaign", params: IdParams, response: { 200: CampaignResponse } } }, async (req) =>
             presentCampaign(await admin.end(req.params.id)),
         );
 
-        app.delete("/campaigns/:id", { schema: { tags, params: IdParams } }, async (req, reply) => {
+        app.delete("/campaigns/:id", { schema: { tags, summary: "Delete a campaign and its results", params: IdParams } }, async (req, reply) => {
             await admin.delete(req.params.id);
             return reply.code(204).send();
         });

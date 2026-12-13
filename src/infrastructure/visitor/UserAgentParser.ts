@@ -29,9 +29,14 @@ export class UserAgentParser implements IUserAgentParser {
     parse(userAgent: string): ParsedUserAgent {
         const bot = userAgent === "" || userAgent === "unknown" || isbot(userAgent);
         const result = new UAParser(userAgent).getResult();
+        const model = [result.device.vendor, result.device.model].filter(Boolean).join(" ");
         return {
             browser: result.browser.name ?? null,
+            browserVersion: result.browser.major ?? null,
             os: result.os.name ?? null,
+            osVersion: result.os.version ?? null,
+            // « K » : modèle masqué par la réduction du User-Agent d'Android.
+            deviceModel: model && result.device.model !== "K" ? model : null,
             osKey: osKey(result.os.name),
             device: deviceType(result.device.type, bot),
             isBot: bot,

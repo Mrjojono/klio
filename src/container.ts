@@ -29,6 +29,7 @@ import { ScanLinkUseCase } from "./application/security/ScanLink";
 import { DeliverSecurityAlertUseCase, SecurityAlerts } from "./application/security/SecurityAlerts";
 import { UrlScanner } from "./application/security/UrlScanner";
 import { GetLinkStatsUseCase } from "./application/stats/GetLinkStats";
+import { GetOverviewUseCase } from "./application/stats/GetOverview";
 import { DeliverWebhookUseCase, RedeliverWebhookUseCase } from "./application/webhooks/DeliverWebhook";
 import { WebhookEmitter } from "./application/webhooks/WebhookEmitter";
 import type { Env } from "./config/env";
@@ -50,7 +51,7 @@ import type {
     Logger,
 } from "./domain/services";
 import { KlioRegistryClient } from "./infrastructure/blockchain/KlioRegistryClient";
-import { IpApiGeoLocator, MaxMindGeoLocator, NoopGeoLocator } from "./infrastructure/geo/geolocators";
+import { IpApiGeoLocator, LocalNetworkGeoLocator, MaxMindGeoLocator, NoopGeoLocator } from "./infrastructure/geo/geolocators";
 import { PrismaAnchorRepository } from "./infrastructure/persistence/PrismaAnchorRepository";
 import { PrismaAuditRepository } from "./infrastructure/persistence/PrismaAuditRepository";
 import { RedisStateStore } from "./infrastructure/persistence/RedisStateStore";
@@ -107,9 +108,13 @@ export function redisConnection(env: Env) {
 }
 
 async function createGeoLocator(env: Env): Promise<IGeoLocator> {
-    if (env.GEO_PROVIDER === "maxmind") return MaxMindGeoLocator.open(env.GEOIP_DB_PATH!);
-    if (env.GEO_PROVIDER === "ipapi") return new IpApiGeoLocator();
-    return new NoopGeoLocator();
+    if (env.GEO_PROVIDER === "none") return new NoopGeoLocator();
+    const geo =
+        env.GEO_PROVIDER === "maxmind"
+            ? await MaxMindGeoLocator.open(env.GEOIP_DB_PATH!, env.GEOIP_ASN_DB_PATH)
+            : new IpApiGeoLocator();
+    // En local, les clics viennent de 127.0.0.1 : on géolocalise l'adresse publique de la machine.
+    return env.NODE_ENV === "development" ? new LocalNetworkGeoLocator(geo) : geo;
 }
 
 export async function createContainer(env: Env, overrides: ContainerOverrides = {}) {
@@ -247,6 +252,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         ),
         processClick: new ProcessClickUseCase(repos.clicks, repos.links, geo, eventBus, emitter, logger),
         getLinkStats: new GetLinkStatsUseCase(repos.links, repos.analytics, repos.webhooks),
+        getOverview: new GetOverviewUseCase(repos.analytics),
         trackConversion: new TrackConversionUseCase(repos.clicks, repos.links, repos.conversions, emitter),
         deliverWebhook: new DeliverWebhookUseCase(repos.webhooks, repos.links, webhookPolicy, webhookTransport),
         redeliverWebhook: new RedeliverWebhookUseCase(repos.webhooks, repos.links, jobs),

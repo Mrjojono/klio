@@ -54,6 +54,8 @@ const EnvSchema = z.object({
     IP_STORAGE: z.enum(["full", "anonymized", "none"]).default("anonymized"),
     GEO_PROVIDER: z.enum(["maxmind", "ipapi", "none"]).default("ipapi"),
     GEOIP_DB_PATH: z.string().optional(),
+    /** Base ASN (GeoLite2-ASN ou DB-IP ASN Lite) : réseau d'origine, détection des scanners. */
+    GEOIP_ASN_DB_PATH: z.string().optional(),
 
     SAFE_BROWSING_API_KEY: z.string().optional(),
     ALLOW_PRIVATE_WEBHOOK_URLS: bool.default(false),
@@ -146,7 +148,7 @@ export function parseThreatFeeds(raw: string): { name: string; url: string }[] {
             const name = eq > 0 ? item.slice(0, eq).trim() : "";
             const url = eq > 0 ? item.slice(eq + 1).trim() : "";
             if (!/^[a-z0-9_-]{1,32}$/i.test(name) || !/^https?:\/\//.test(url)) {
-                throw new Error(`THREAT_FEEDS : entrée invalide "${item}" (attendu nom=https://…)`);
+                throw new Error(`THREAT_FEEDS: invalid entry "${item}" (expected name=https://…)`);
             }
             return { name: name.toLowerCase(), url };
         });
@@ -170,24 +172,24 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
         const issues = result.error.issues
             .map((i) => `  - ${i.path.join(".")}: ${i.message}`)
             .join("\n");
-        throw new Error(`Configuration invalide :\n${issues}`);
+        throw new Error(`Invalid configuration:\n${issues}`);
     }
 
     const env = result.data;
 
     if (env.NODE_ENV === "production" && env.IP_HASH_SECRET === DEV_IP_HASH_SECRET) {
-        throw new Error("IP_HASH_SECRET doit être défini en production.");
+        throw new Error("IP_HASH_SECRET must be set in production.");
     }
     if (env.GEO_PROVIDER === "maxmind" && !env.GEOIP_DB_PATH) {
-        throw new Error("GEO_PROVIDER=maxmind nécessite GEOIP_DB_PATH (fichier GeoLite2-City.mmdb).");
+        throw new Error("GEO_PROVIDER=maxmind requires GEOIP_DB_PATH (city .mmdb file, see `bun run geo:download`).");
     }
 
     const anchorKey = env.KLIO_ANCHOR_KEY ?? env.KLIO_REGISTRY_ADMIN_KEY;
     if (Boolean(env.KLIO_ANCHOR_SIGNER_URL) !== Boolean(env.KLIO_ANCHOR_ADDRESS)) {
-        throw new Error("KLIO_ANCHOR_SIGNER_URL et KLIO_ANCHOR_ADDRESS vont ensemble.");
+        throw new Error("KLIO_ANCHOR_SIGNER_URL and KLIO_ANCHOR_ADDRESS must be set together.");
     }
     if (anchorKey && env.KLIO_ANCHOR_SIGNER_URL) {
-        throw new Error("Choisir KLIO_ANCHOR_KEY ou KLIO_ANCHOR_SIGNER_URL, pas les deux.");
+        throw new Error("Set KLIO_ANCHOR_KEY or KLIO_ANCHOR_SIGNER_URL, not both.");
     }
     const anchorSigner: Env["anchorSigner"] = env.KLIO_ANCHOR_SIGNER_URL
         ? { kind: "remote", url: env.KLIO_ANCHOR_SIGNER_URL, address: env.KLIO_ANCHOR_ADDRESS as `0x${string}` }
@@ -196,17 +198,18 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
           : null;
     const anchoringOnChain = Boolean(env.KLIO_REGISTRY_ADDRESS && anchorSigner);
     if (Boolean(env.KLIO_REGISTRY_ADDRESS) !== Boolean(anchorSigner)) {
-        throw new Error("KLIO_REGISTRY_ADDRESS nécessite KLIO_ANCHOR_KEY ou KLIO_ANCHOR_SIGNER_URL (et inversement).");
+        throw new Error("KLIO_REGISTRY_ADDRESS requires KLIO_ANCHOR_KEY or KLIO_ANCHOR_SIGNER_URL (and vice versa).");
     }
 
     if (env.RISK_WARN_SCORE >= env.RISK_BLOCK_SCORE) {
-        throw new Error("RISK_WARN_SCORE doit être inférieur à RISK_BLOCK_SCORE.");
+        throw new Error("RISK_WARN_SCORE must be lower than RISK_BLOCK_SCORE.");
     }
-    if (Boolean(env.SMTP_URL) !== Boolean(env.MAIL_FROM)) {
-        throw new Error("SMTP_URL et MAIL_FROM vont ensemble.");
+    // MAIL_FROM seul est inoffensif (aucun envoi) ; SMTP sans expéditeur ne l'est pas.
+    if (env.SMTP_URL && !env.MAIL_FROM) {
+        throw new Error("SMTP_URL requires MAIL_FROM (e.g. Klio <verif@example.com>).");
     }
     if (env.SECURITY_WEBHOOK_URL && !env.SECURITY_WEBHOOK_SECRET) {
-        throw new Error("SECURITY_WEBHOOK_URL nécessite SECURITY_WEBHOOK_SECRET (whsec_…).");
+        throw new Error("SECURITY_WEBHOOK_URL requires SECURITY_WEBHOOK_SECRET (whsec_…).");
     }
 
     return {

@@ -247,6 +247,33 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(String(out.headers["set-cookie"])).toContain("Max-Age=0");
     });
 
+    it("console : tableau de bord global, signalements, registre, flux (schémas de réponse)", async () => {
+        const created = await app.inject({ method: "POST", url: "/api/links", headers: auth, payload: { targetUrl: "https://example.com/overview", alias: "overview1" } });
+        expect(created.statusCode).toBe(201);
+        await app.inject({ method: "GET", url: "/overview1", headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/120" } });
+
+        const overview = await app.inject({ method: "GET", url: "/api/overview?limit=5", headers: auth });
+        expect(overview.statusCode).toBe(200);
+        const body = overview.json() as { summary: { clicks: number }; links: { total: number; active: number }; topLinks: { code: string }[]; timeseries: unknown[] };
+        expect(body.summary.clicks).toBeGreaterThanOrEqual(1);
+        expect(body.links.active).toBeGreaterThanOrEqual(1);
+        expect(body.topLinks.map((l) => l.code)).toContain("overview1");
+        expect(body.timeseries.length).toBeGreaterThan(0);
+
+        const report = await app.inject({ method: "POST", url: "/overview1/report", payload: { reason: "phishing", contact: "someone@example.com" } });
+        expect(report.statusCode).toBeLessThan(300);
+        const reports = await app.inject({ method: "GET", url: "/api/abuse-reports?status=OPEN", headers: auth });
+        expect(reports.statusCode).toBe(200);
+        const item = (reports.json() as { items: Record<string, unknown>[] }).items[0]!;
+        // Ni empreinte d'IP ni contact du signaleur dans la console.
+        expect(item).not.toHaveProperty("ipHash");
+        expect(item).not.toHaveProperty("contact");
+
+        expect((await app.inject({ method: "GET", url: "/api/security/registry", headers: auth })).json() as unknown).toEqual({ configured: false });
+        expect((await app.inject({ method: "GET", url: "/api/security/feeds", headers: auth })).statusCode).toBe(200);
+        expect((await app.inject({ method: "GET", url: "/api/anchors", headers: auth })).statusCode).toBe(200);
+    });
+
     it("analyse groupée pour les passerelles mail (rspamd)", async () => {
         const res = await app.inject({
             method: "POST",
@@ -355,7 +382,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
 
         const blocked = await app.inject({ method: "GET", url: safeUrl, headers: { "user-agent": DESKTOP } });
         expect(blocked.statusCode).toBe(403);
-        expect(blocked.body).toContain("Lien bloqué");
+        expect(blocked.body).toContain("Link blocked");
         const ok = (await app.inject({ method: "POST", url: "/api/safe-links", headers: auth, payload: { urls: ["https://example.com/a"] } })).json();
         const redirect = await app.inject({ method: "GET", url: ok.links[0].safeUrl.replace("https://klio.test", ""), headers: { "user-agent": DESKTOP } });
         expect(redirect.statusCode).toBe(302);
@@ -423,7 +450,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
 
         const training = await app.inject({ method: "GET", url: link, headers: { "user-agent": DESKTOP } });
         expect(training.statusCode).toBe(200);
-        expect(training.body).toContain("exercice");
+        expect(training.body).toContain("phishing exercise");
         // Les robots des passerelles mail ne comptent pas.
         await app.inject({ method: "GET", url: link, headers: { "user-agent": "Googlebot/2.1" } });
 
@@ -434,7 +461,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         );
         const result = await c.useCases.checkMail.execute(forwarded);
         expect(result).toMatchObject({ reportedSimulations: 1, replied: true });
-        expect(sent.at(-1)!.text).toContain("exercice");
+        expect(sent.at(-1)!.text).toContain("phishing awareness exercise");
 
         const stats = (await app.inject({ method: "GET", url: `/api/campaigns/${id}`, headers: auth })).json().stats;
         expect(stats).toMatchObject({ targets: 2, sent: 2, opened: 1, clicked: 1, reported: 1 });

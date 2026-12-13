@@ -41,6 +41,7 @@
   "scripts": {
     "dev": "bun run --watch src/server.ts",
     "dev:workers": "bun run --watch src/workers.ts",
+    "dev:all": "prisma migrate deploy && (bun run --watch src/server.ts & bun run --watch src/workers.ts & wait)",
     "start": "bun run src/server.ts",
     "start:workers": "bun run src/workers.ts",
     "typecheck": "tsc --noEmit",
@@ -52,6 +53,7 @@
     "db:generate": "prisma generate",
     "hh:compile": "hardhat compile",
     "hh:node": "hardhat node",
-    "hh:deploy": "bun run scripts/deploy.ts"
+    "hh:deploy": "bun run scripts/deploy.ts",
+    "geo:download": "bun run scripts/geo-download.ts"
   }
 }

@@ -13,7 +13,7 @@ const MAX_URLS = 10;
 const MAX_SCREENSHOTS = 3;
 const CHECK_TIMEOUT_MS = 15_000;
 
-const VERDICT_LABEL = { ALLOW: "AUCUN RISQUE DÉTECTÉ", WARN: "SUSPECT", BLOCK: "DANGEREUX" } as const;
+const VERDICT_LABEL = { ALLOW: "NO RISK DETECTED", WARN: "SUSPICIOUS", BLOCK: "DANGEROUS" } as const;
 
 export type CheckMailResult = {
     sender: string | null;
@@ -39,7 +39,7 @@ export class CheckMailUseCase {
 
     async execute(raw: Uint8Array): Promise<CheckMailResult> {
         const sender = addressOf(topHeader(raw, "reply-to") ?? topHeader(raw, "from"));
-        const subject = topHeader(raw, "subject") ?? "(sans objet)";
+        const subject = topHeader(raw, "subject") ?? "(no subject)";
         const messageId = topHeader(raw, "message-id");
 
         const found = new Set<string>();
@@ -105,35 +105,35 @@ export class CheckMailUseCase {
 
         const lines: string[] = [];
         if (simulations > 0) {
-            lines.push("Bien vu : ce message était un exercice de sensibilisation au phishing. Votre signalement est enregistré.", "");
+            lines.push("Well spotted: this message was a phishing awareness exercise. Your report has been recorded.", "");
         }
         if (scans.length === 0 && simulations === 0) {
-            lines.push("Aucun lien trouvé dans le message transféré.");
+            lines.push("No link found in the forwarded message.");
         }
         for (const [i, scan] of scans.entries()) {
             lines.push(`${i + 1}. ${scan.url}`, `   Verdict : ${VERDICT_LABEL[scan.verdict]} (score ${scan.score}/100)`);
             if (scan.finalUrl && scan.finalUrl !== scan.url) lines.push(`   Destination finale : ${scan.finalUrl}`);
             for (const reason of reasonsOf(scan).slice(0, 5)) lines.push(`   - ${reason}`);
-            if (scan.incomplete.length) lines.push(`   (vérifications non terminées : ${scan.incomplete.join(", ")})`);
+            if (scan.incomplete.length) lines.push(`   (checks not completed: ${scan.incomplete.join(", ")})`);
             lines.push("");
         }
-        if (totalUrls > scans.length) lines.push(`${totalUrls - scans.length} lien(s) supplémentaire(s) non analysé(s).`, "");
+        if (totalUrls > scans.length) lines.push(`${totalUrls - scans.length} more link(s) not scanned.`, "");
         if (scans.some((s) => s.verdict !== "ALLOW")) {
-            lines.push("Ne cliquez pas et ne saisissez aucun identifiant. Supprimez le message ou contactez l'équipe sécurité.");
+            lines.push("Do not click and do not enter any credentials. Delete the message or contact your security team.");
         }
-        lines.push("", "— Klio, vérification automatique des liens");
+        lines.push("", "— Klio, automatic link checking");
 
         const attachments = [];
         for (const [i, scan] of scans.entries()) {
             if (!scan.hasScreenshot) continue;
             const png = await this.scans.findScreenshot(scan.id);
-            if (png) attachments.push({ filename: `lien-${i + 1}.png`, content: png, contentType: "image/png" });
+            if (png) attachments.push({ filename: `link-${i + 1}.png`, content: png, contentType: "image/png" });
         }
 
         await this.mailer.send({
             to: sender,
             from: this.config.from,
-            subject: `Analyse Klio : ${subject}`.slice(0, 250),
+            subject: `Klio scan: ${subject}`.slice(0, 250),
             text: lines.join("\n"),
             inReplyTo: messageId ?? undefined,
             headers: { "Auto-Submitted": "auto-replied" },

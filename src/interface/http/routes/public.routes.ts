@@ -32,6 +32,27 @@ function stringQuery(query: unknown): Record<string, string> {
     );
 }
 
+/** Première langue préférée du visiteur (ex. « fr-FR »), ou null si l'en-tête est absent ou invalide. */
+export function languageOf(headers: Record<string, unknown>): string | null {
+    const raw = headers["accept-language"];
+    if (typeof raw !== "string") return null;
+    const tag = raw.split(",")[0]?.split(";")[0]?.trim() ?? "";
+    if (!/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})?$/.test(tag)) return null;
+    const [lang, region] = tag.split("-");
+    return region ? `${lang!.toLowerCase()}-${region.length === 2 ? region.toUpperCase() : region}` : lang!.toLowerCase();
+}
+
+/** En-têtes pays des CDN courants (Cloudflare, CloudFront, Vercel, Fastly/autres). */
+const EDGE_COUNTRY_HEADERS = ["cf-ipcountry", "cloudfront-viewer-country", "x-vercel-ip-country", "x-country-code"];
+
+function edgeCountryOf(headers: Record<string, unknown>): string | null {
+    for (const name of EDGE_COUNTRY_HEADERS) {
+        const v = headers[name];
+        if (typeof v === "string" && v.trim()) return v.trim().toUpperCase();
+    }
+    return null;
+}
+
 export function publicRoutes(c: Container): FastifyPluginAsyncZod {
     const base = c.env.PUBLIC_BASE_URL.replace(/\/$/, "");
     const html = "text/html; charset=utf-8";
@@ -61,7 +82,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
         app.get("/verify/:code", { schema: { tags: ["verification"], params: CodeParams } }, async (req, reply) => {
             try {
                 const report = await c.useCases.verificationReport.execute(req.params.code, { limit: 1_000 });
-                return reply.type("text/html; charset=utf-8").send(verifyPage(report));
+                return reply.type("text/html; charset=utf-8").send(verifyPage(report, new URL(base).host));
             } catch (err) {
                 if (err instanceof NotFoundError) return reply.code(404).type("text/html").send(notFoundPage());
                 throw err;
@@ -73,7 +94,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["verification"],
-                    summary: "Preuves Merkle de tous les clics ancrés d'un lien public",
+                    summary: "Merkle proofs of all anchored clicks of a public link",
                     params: CodeParams,
                     querystring: ReportQuery,
                 },
@@ -86,7 +107,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["verification"],
-                    summary: "Vérifier une preuve (localement et sur la chaîne)",
+                    summary: "Verify a proof (locally and on-chain)",
                     body: VerifyBody,
                 },
             },
@@ -97,7 +118,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.get(
             "/:code/qr",
-            { schema: { tags: ["links"], summary: "QR code du lien court", params: CodeParams, querystring: QrQuery } },
+            { schema: { tags: ["links"], summary: "QR code of the short link", params: CodeParams, querystring: QrQuery } },
             async (req, reply) => {
                 const link = await c.repos.links.findByCode(req.params.code);
                 if (!link) throw new NotFoundError("Link");
@@ -127,6 +148,8 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                     query,
                     password,
                     ack,
+                    language: languageOf(req.headers),
+                    edgeCountryCode: c.env.trustProxy ? edgeCountryOf(req.headers) : null,
                 });
                 reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex");
                 switch (outcome.kind) {
@@ -168,7 +191,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.get(
             "/s/:token",
-            { schema: { tags: ["mail"], summary: "Lien protégé : vérification au clic puis redirection", params: TokenParams } },
+            { schema: { tags: ["mail"], summary: "Protected link: click-time check, then redirect", params: TokenParams } },
             async (req, reply) => {
                 const url = c.safeLinks.unwrap(req.params.token);
                 reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex");
@@ -208,7 +231,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
         app.post(
             "/p/:token/report",
             {
-                schema: { tags: ["campaigns"], summary: "Signaler un e-mail d'exercice (bouton « signaler »)", params: TokenParams },
+                schema: { tags: ["campaigns"], summary: "Report an exercise e-mail (report button)", params: TokenParams },
                 config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
             },
             async (req) => ({ reported: await c.useCases.campaignTracker.report(req.params.token) }),
@@ -221,7 +244,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["security"],
-                    summary: "Signaler un lien court utilisé pour du phishing ou un logiciel malveillant",
+                    summary: "Report a short link used for phishing or malware",
                     params: CodeParams,
                     body: AbuseReportBody,
                 },
@@ -237,7 +260,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
             },
         );
 
-        app.get("/:code", { schema: { tags: ["links"], summary: "Redirection (point d'entrée public)", params: CodeParams } }, (req, reply) =>
+        app.get("/:code", { schema: { tags: ["links"], summary: "Redirect (public entry point)", params: CodeParams } }, (req, reply) =>
             redirect(req, reply),
         );
 

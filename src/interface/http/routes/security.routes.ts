@@ -4,12 +4,7 @@ import { BusinessRuleError, NotFoundError } from "../../../domain/errors";
 import { reasonsOf } from "../../../application/security/ClickProtection";
 import type { Verdict } from "../../../domain/security/risk";
 import { presentLink, presentScan } from "../presenters";
-import {
-    CheckBatchResponse,
-    ScanResponse,
-    SecurityEventPageResponse,
-    SecuritySummaryResponse,
-} from "../responses";
+import { AbuseReportPageResponse, CheckBatchResponse, ErrorResponse, FeedsResponse, QueuedResponse, RegistryResponse, ResolveAbuseResponse, ScanLinkResponse, ScanResponse, SecurityEventPageResponse, SecuritySummaryResponse } from "../responses";
 import {
     AbuseReportsQuery,
     CheckBatchBody,
@@ -49,7 +44,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["security"],
-                    summary: "Analyser une URL : destination finale, score, signaux, capture d'écran",
+                    summary: "Scan a URL: final destination, score, signals, screenshot",
                     body: CheckBody,
                     response: { 200: ScanResponse },
                 },
@@ -71,7 +66,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["security"],
-                    summary: "Analyse groupée rapide (passerelles mail : module rspamd, filtres)",
+                    summary: "Fast batch scan (mail gateways: rspamd module, filters)",
                     body: CheckBatchBody,
                     response: { 200: CheckBatchResponse },
                 },
@@ -130,7 +125,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["mail"],
-                    summary: "Convertir des URL en liens protégés /s/… (intégrations, modules mail)",
+                    summary: "Convert URLs into protected /s/… links (integrations, mail modules)",
                     body: SafeLinksBody,
                 },
             },
@@ -147,8 +142,8 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["mail"],
-                    summary: "Réécrire les liens d'un e-mail brut (Content-Type: message/rfc822)",
-                    description: "Renvoie le message modifié. En-tête x-klio-rewritten : nombre de liens réécrits.",
+                    summary: "Rewrite the links of a raw e-mail (Content-Type: message/rfc822)",
+                    description: "Returns the modified message. Header x-klio-rewritten: number of rewritten links.",
                 },
             },
             async (req, reply) => {
@@ -165,7 +160,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["mail"],
-                    summary: "Vérificateur par e-mail : analyse les liens d'un message transféré et répond à l'expéditeur",
+                    summary: "E-mail checker: scans the links of a forwarded message and replies to the sender",
                 },
                 bodyLimit: MAX_CHECK_MESSAGE_BYTES,
             },
@@ -183,7 +178,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["security"],
-                    summary: "Décisions prises au clic",
+                    summary: "Click-time security decisions",
                     querystring: SecurityEventsQuery,
                     response: { 200: SecurityEventPageResponse },
                 },
@@ -197,32 +192,34 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             async (req) => c.repos.securityEvents.summary(new Date(Date.now() - req.query.days * 86_400_000)),
         );
 
-        app.get("/security/feeds", { schema: { tags: ["security"], summary: "État des flux de menaces" } }, async () => {
+        app.get("/security/feeds", { schema: { tags: ["security"], summary: "Threat feed status", response: { 200: FeedsResponse } } }, async () => {
             const feeds = await Promise.all(
                 c.feeds.map(async (f) => {
                     const meta = await c.redis.get(`klio:feed:${f.name.slice("feed:".length)}:meta`);
-                    return { name: f.name, ...(meta ? (JSON.parse(meta) as object) : { entries: 0, syncedAt: null }) };
+                    const parsed = meta ? (JSON.parse(meta) as { entries?: number; syncedAt?: string }) : {};
+                    return { name: f.name, entries: parsed.entries ?? 0, syncedAt: parsed.syncedAt ?? null };
                 }),
             );
             return { feeds };
         });
 
-        app.post("/security/feeds/sync", { schema: { tags: ["security"] } }, async (_req, reply) => {
+        app.post("/security/feeds/sync", { schema: { tags: ["security"], summary: "Sync threat feeds now", response: { 202: QueuedResponse } } }, async (_req, reply) => {
             await c.jobs.enqueue("feeds.sync", { trigger: "manual" });
-            return reply.code(202).send({ queued: true });
+            return reply.code(202).send({ queued: true as const });
         });
 
         app.get(
             "/security/registry",
-            { schema: { tags: ["security"], summary: "Rôles du contrat d'ancrage et état de la surveillance" } },
+            { schema: { tags: ["security"], summary: "Anchoring contract roles and monitoring status", response: { 200: RegistryResponse } } },
             async (_req, reply) => {
                 const monitor = c.registryMonitor;
-                if (!monitor) return reply.code(404).send({ error: { code: "REGISTRY_NOT_CONFIGURED", message: "No on-chain registry" } });
+                if (!monitor) return { configured: false as const };
                 const roles = await monitor.roles();
                 const cursor = await c.state.get(
                     `klio:registry:${monitor.chainId}:${monitor.contractAddress.toLowerCase()}:cursor`,
                 );
                 return {
+                    configured: true as const,
                     chainId: monitor.chainId,
                     contractAddress: monitor.contractAddress,
                     ...roles,
@@ -233,17 +230,17 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             },
         );
 
-        app.post("/security/registry/watch", { schema: { tags: ["security"] } }, async (_req, reply) => {
+        app.post("/security/registry/watch", { schema: { tags: ["security"], summary: "Check the contract events now", response: { 202: QueuedResponse, 404: ErrorResponse } } }, async (_req, reply) => {
             if (!c.useCases.watchRegistry) {
                 return reply.code(404).send({ error: { code: "REGISTRY_NOT_CONFIGURED", message: "No on-chain registry" } });
             }
             await c.jobs.enqueue("registry.watch", { trigger: "manual" });
-            return reply.code(202).send({ queued: true });
+            return reply.code(202).send({ queued: true as const });
         });
 
         app.post(
             "/links/:ref/scan",
-            { schema: { tags: ["security"], summary: "Réanalyser les destinations d'un lien", params: LinkParams } },
+            { schema: { tags: ["security"], summary: "Rescan the destinations of a link", params: LinkParams, response: { 200: ScanLinkResponse } } },
             async (req) => {
                 const result = await c.useCases.scanLink.execute(req.params.ref, "manual");
                 return {
@@ -257,7 +254,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.get(
             "/abuse-reports",
-            { schema: { tags: ["security"], querystring: AbuseReportsQuery } },
+            { schema: { tags: ["security"], summary: "Abuse reports sent by visitors", querystring: AbuseReportsQuery, response: { 200: AbuseReportPageResponse } } },
             async (req) => c.repos.abuseReports.list(req.query),
         );
 
@@ -266,9 +263,10 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["security"],
-                    summary: "Classer un signalement (dismiss) ou bloquer le lien (block)",
+                    summary: "Dismiss a report or block the link",
                     params: IdParams,
                     body: ResolveAbuseBody,
+                    response: { 200: ResolveAbuseResponse },
                 },
             },
             async (req) => c.useCases.resolveAbuse.execute(req.params.id, req.body.action, req.body.note),

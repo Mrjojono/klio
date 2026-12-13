@@ -23,29 +23,34 @@ export class ProcessClickUseCase {
         const click = await this.clicks.findById(input.clickId);
         if (!click || click.enrichedAt) return;
 
-        let geo: GeoData | null = click.countryCode
-            ? { country: click.country, countryCode: click.countryCode, city: click.city }
-            : null;
+        // Déjà complet si la redirection a eu le pays et le réseau (base locale).
+        const complete = click.countryCode != null && click.network != null;
         const ip = input.ip ?? click.ip;
-        if (!geo && ip) {
-            geo = await this.geo.lookup(ip).catch((err) => {
+        let geo: GeoData | null = null;
+        if (!complete && ip) {
+            const found = await this.geo.lookup(ip).catch((err) => {
                 this.logger.warn({ err, clickId: click.id }, "geolocation failed");
                 return null;
             });
+            // Le pays déjà retenu (routage, CDN) reste celui du clic.
+            geo = found && click.countryCode
+                ? { ...found, country: click.country, countryCode: click.countryCode, city: click.city ?? found.city }
+                : found;
         }
+        const isBot = click.isBot || geo?.network === "hosting";
 
-        if (!(await this.clicks.markEnriched(click.id, geo, now))) return;
+        if (!(await this.clicks.markEnriched(click.id, geo, now, isBot))) return;
 
         const link = await this.links.findById(click.linkId);
         if (!link) return;
 
-        const view = clickView({ ...click, ...(geo ?? {}), enrichedAt: now });
+        const view = clickView({ ...click, ...(geo ?? {}), isBot, enrichedAt: now });
 
         await this.bus
             .publish(CLICKS_CHANNEL, { type: "click", linkId: link.id, code: link.code, click: view })
             .catch((err) => this.logger.warn({ err }, "realtime publish failed"));
 
-        if (!click.isBot) {
+        if (!isBot) {
             await this.webhooks.emit(link, "click.created", { click: view }, click.id);
         }
     }

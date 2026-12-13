@@ -12,7 +12,9 @@ import { DeliveryStatus } from "../../src/domain/entities/WebhookDelivery";
 import { BusinessRuleError, LinkUnavailableError } from "../../src/domain/errors";
 import { resolveDestination } from "../../src/domain/routing";
 import type { IClickRepository } from "../../src/domain/repositories";
-import type { IWebhookUrlPolicy } from "../../src/domain/services";
+import type { IGeoLocator, IWebhookUrlPolicy } from "../../src/domain/services";
+import { networkFromOrg } from "../../src/infrastructure/geo/network";
+import { languageOf } from "../../src/interface/http/routes/public.routes";
 import { NoopGeoLocator } from "../../src/infrastructure/geo/geolocators";
 import { IpPrivacy } from "../../src/infrastructure/security/ip";
 import { ScryptPasswordHasher } from "../../src/infrastructure/security/ScryptPasswordHasher";
@@ -134,7 +136,7 @@ describe("UpdateLinkUseCase", () => {
     });
 });
 
-function redirectSetup(linkOverrides = {}) {
+function redirectSetup(linkOverrides = {}, geo: IGeoLocator = new NoopGeoLocator()) {
     const link = makeLink(linkOverrides);
     const links = new InMemoryLinks([link]);
     const clicks = new InMemoryClicks(links);
@@ -145,7 +147,7 @@ function redirectSetup(linkOverrides = {}) {
         links,
         clicks as unknown as IClickRepository,
         jobs,
-        new NoopGeoLocator(),
+        geo,
         new UserAgentParser(),
         new IpPrivacy("secret-secret-secret", "anonymized"),
         passwords,
@@ -205,11 +207,61 @@ describe("ResolveRedirectUseCase", () => {
         expect((await links.findById(link.id))!.status).toBe(LinkStatus.EXPIRED);
     });
 
+    it("enregistre langue, versions, modèle et UTM du clic", async () => {
+        const { uc, input, clicks } = redirectSetup();
+        await uc.execute(input(IPHONE, { language: "fr-FR", query: { utm_source: "newsletter", utm_campaign: "spring" } }));
+        expect(clicks.clicks[0]).toMatchObject({
+            language: "fr-FR",
+            osVersion: "17.0",
+            deviceModel: "Apple iPhone",
+            utmSource: "newsletter",
+            utmMedium: null,
+            utmCampaign: "spring",
+        });
+    });
+
+    it("utilise le pays du CDN quand la base ne le donne pas", async () => {
+        const { uc, input, clicks } = redirectSetup();
+        await uc.execute(input(DESKTOP, { edgeCountryCode: "GH" }));
+        expect(clicks.clicks[0]).toMatchObject({ countryCode: "GH", country: "Ghana" });
+        await uc.execute(input(DESKTOP, { edgeCountryCode: "XX" }));
+        expect(clicks.clicks[1]!.countryCode).toBeNull();
+    });
+
+    it("un clic depuis un centre de données compte comme robot (scanner de messagerie)", async () => {
+        const hosting: IGeoLocator = {
+            lookupSync: () => ({ country: "United States", countryCode: "US", city: null, asn: 8075, asOrg: "Microsoft Corporation", network: "hosting" }),
+            lookup: async () => null,
+        };
+        const { uc, input, clicks, links, link } = redirectSetup({ maxClicks: 1 }, hosting);
+        await uc.execute(input(DESKTOP));
+        expect(clicks.clicks[0]).toMatchObject({ isBot: true, asn: 8075, network: "hosting" });
+        expect((await links.findById(link.id))!.clickCount).toBe(0);
+    });
+
     it("protège par mot de passe", async () => {
         const { uc, input } = redirectSetup({ passwordHash: await passwords.hash("hunter22") });
         expect(await uc.execute(input())).toMatchObject({ kind: "password", invalid: false });
         expect(await uc.execute(input(DESKTOP, { password: "nope" }))).toMatchObject({ kind: "password", invalid: true });
         expect((await uc.execute(input(DESKTOP, { password: "hunter22" }))).kind).toBe("redirect");
+    });
+});
+
+describe("métadonnées de clic", () => {
+    it("lit la première langue d'Accept-Language", () => {
+        expect(languageOf({ "accept-language": "fr-fr,fr;q=0.9,en;q=0.8" })).toBe("fr-FR");
+        expect(languageOf({ "accept-language": "EN" })).toBe("en");
+        expect(languageOf({ "accept-language": "*" })).toBeNull();
+        expect(languageOf({})).toBeNull();
+    });
+
+    it("reconnaît les réseaux d'hébergement et de scanners", () => {
+        expect(networkFromOrg("Amazon.com, Inc.")).toBe("hosting");
+        expect(networkFromOrg("Microsoft Corporation")).toBe("hosting");
+        expect(networkFromOrg("Proofpoint, Inc.")).toBe("hosting");
+        expect(networkFromOrg("Zscaler, Inc.")).toBe("isp");
+        expect(networkFromOrg("Orange S.A.")).toBe("isp");
+        expect(networkFromOrg("Safaricom Limited")).toBe("mobile");
     });
 });
 

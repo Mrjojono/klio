@@ -7,7 +7,9 @@ import type {
     Dimension,
     IClickAnalytics,
     Interval,
+    LinkScope,
     TimeBucket,
+    TopLinkRow,
 } from "../../domain/analytics";
 
 /** Colonnes autorisées : jamais de nom de colonne venant directement de la requête. */
@@ -19,18 +21,26 @@ const COLUMNS: Record<Dimension, string> = {
     device: "device",
     refererHost: "refererHost",
     variant: "variant",
+    region: "region",
+    language: "language",
+    asOrg: "asOrg",
+    network: "network",
+    utmSource: "utmSource",
 };
 
 export class PrismaClickAnalytics implements IClickAnalytics {
     constructor(private readonly prisma: PrismaClient) {}
 
-    private where(linkId: string, range: AnalyticsRange) {
-        return Prisma.sql`"linkId" = ${linkId}
-            AND "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}
+    private scope(linkId: LinkScope) {
+        return linkId ? Prisma.sql`"linkId" = ${linkId} AND` : Prisma.empty;
+    }
+
+    private where(linkId: LinkScope, range: AnalyticsRange) {
+        return Prisma.sql`${this.scope(linkId)} "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}
             AND (${range.includeBots} OR NOT "isBot")`;
     }
 
-    async summary(linkId: string, range: AnalyticsRange): Promise<AnalyticsSummary> {
+    async summary(linkId: LinkScope, range: AnalyticsRange): Promise<AnalyticsSummary> {
         const [row] = await this.prisma.$queryRaw<
             {
                 clicks: number;
@@ -47,7 +57,7 @@ export class PrismaClickAnalytics implements IClickAnalytics {
                 MIN("clickedAt") FILTER (WHERE ${range.includeBots} OR NOT "isBot") AS first_click,
                 MAX("clickedAt") FILTER (WHERE ${range.includeBots} OR NOT "isBot") AS last_click
             FROM "ClickEvent"
-            WHERE "linkId" = ${linkId} AND "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}`;
+            WHERE ${this.scope(linkId)} "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}`;
         return {
             clicks: row?.clicks ?? 0,
             uniqueVisitors: row?.unique_visitors ?? 0,
@@ -57,7 +67,7 @@ export class PrismaClickAnalytics implements IClickAnalytics {
         };
     }
 
-    async timeseries(linkId: string, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]> {
+    async timeseries(linkId: LinkScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]> {
         const rows = await this.prisma.$queryRaw<{ bucket: Date; clicks: number; unique_visitors: number }[]>`
             SELECT date_trunc(${interval}, "clickedAt") AS bucket,
                    COUNT(*)::int AS clicks,
@@ -69,7 +79,7 @@ export class PrismaClickAnalytics implements IClickAnalytics {
     }
 
     async breakdown(
-        linkId: string,
+        linkId: LinkScope,
         range: AnalyticsRange,
         dimension: Dimension,
         limit: number,
@@ -83,15 +93,40 @@ export class PrismaClickAnalytics implements IClickAnalytics {
         return rows;
     }
 
-    async conversions(linkId: string, range: AnalyticsRange): Promise<ConversionTotals[]> {
+    async conversions(linkId: LinkScope, range: AnalyticsRange): Promise<ConversionTotals[]> {
         const rows = await this.prisma.$queryRaw<
             { type: string; count: number; currency: string | null; amount: number }[]
         >`
             SELECT "type"::text AS type, "currency", COUNT(*)::int AS count,
                    COALESCE(SUM("amount"), 0)::int AS amount
             FROM "Conversion"
-            WHERE "linkId" = ${linkId} AND "createdAt" >= ${range.from} AND "createdAt" < ${range.to}
+            WHERE ${this.scope(linkId)} "createdAt" >= ${range.from} AND "createdAt" < ${range.to}
             GROUP BY 1, 2 ORDER BY 1, 2`;
         return rows;
+    }
+
+    async topLinks(range: AnalyticsRange, limit: number): Promise<TopLinkRow[]> {
+        const rows = await this.prisma.$queryRaw<
+            { link_id: string; code: string; target_url: string; clicks: number; unique_visitors: number }[]
+        >`
+            SELECT c."linkId" AS link_id, l."code", l."targetUrl" AS target_url,
+                   COUNT(*)::int AS clicks, COUNT(DISTINCT c."ipHash")::int AS unique_visitors
+            FROM "ClickEvent" c JOIN "Link" l ON l."id" = c."linkId"
+            WHERE c."clickedAt" >= ${range.from} AND c."clickedAt" < ${range.to}
+              AND (${range.includeBots} OR NOT c."isBot")
+            GROUP BY 1, 2, 3 ORDER BY 4 DESC, 2 LIMIT ${limit}`;
+        return rows.map((r) => ({
+            linkId: r.link_id,
+            code: r.code,
+            targetUrl: r.target_url,
+            clicks: r.clicks,
+            uniqueVisitors: r.unique_visitors,
+        }));
+    }
+
+    async linkStatusCounts(): Promise<Record<string, number>> {
+        const rows = await this.prisma.$queryRaw<{ status: string; count: number }[]>`
+            SELECT "status"::text AS status, COUNT(*)::int AS count FROM "Link" GROUP BY 1`;
+        return Object.fromEntries(rows.map((r) => [r.status, r.count]));
     }
 }

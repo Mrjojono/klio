@@ -90,7 +90,7 @@ export class WatchRegistryUseCase {
                     root: event.root,
                     anchorer: event.anchorer,
                     leafCount: event.leafCount.toString(),
-                    action: "Révoquer cette adresse avec setAnchorer(adresse, false) depuis le multisig.",
+                    action: "Revoke this address with setAnchorer(address, false) from the multisig.",
                 });
             } else if (self && !(await this.anchors.findByRoot(event.root))) {
                 await this.raise(result, "registry.unknown_root", {
@@ -98,7 +98,7 @@ export class WatchRegistryUseCase {
                     root: event.root,
                     anchorer: event.anchorer,
                     leafCount: event.leafCount.toString(),
-                    action: "La clé d'ancrage de Klio a publié une racine inconnue : clé probablement compromise, la faire tourner.",
+                    action: "Klio's anchoring key published an unknown root: the key is probably compromised, rotate it.",
                 });
             }
             return;
@@ -116,7 +116,7 @@ export class WatchRegistryUseCase {
             await this.raise(result, "registry.anchorer_revoked", {
                 anchorer: roles.anchorer,
                 owner: roles.owner,
-                action: "Les ancrages échoueront : configurer une nouvelle clé autorisée par le multisig.",
+                action: "Anchoring will fail: configure a new key authorized by the multisig.",
             });
         }
         if (roles.anchorerEnabled === wasRevoked) await this.state.set(flag, roles.anchorerEnabled ? "0" : "1");

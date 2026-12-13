@@ -16,23 +16,23 @@ import * as chains from "viem/chains";
 import { ANCHOR_CHAINS } from "../src/config/env";
 import { KlioRegistryAbi } from "../src/infrastructure/blockchain/KlioRegistryClient";
 
-const USAGE = `Administration de KlioRegistry (rôles owner / anchorer).
+const USAGE = `KlioRegistry administration (owner / anchorer roles).
 
-Usage : bun run scripts/registry-admin.ts <commande> [arguments] [--send]
+Usage: bun run scripts/registry-admin.ts <command> [arguments] [--send]
 
-  status                           Owner, owner en attente, état des anchorers connus
-  set-anchorer <adresse> on|off    Autoriser ou révoquer une clé d'ancrage
-  rotate <nouvelle> <ancienne>     Rotation : autorise la nouvelle clé puis révoque l'ancienne
-  revoke <adresse>                 Révocation d'urgence (clé compromise)
-  transfer-ownership <adresse>     Étape 1 du transfert (vers un Safe, par exemple)
-  accept-ownership                 Étape 2, appelée par le nouvel owner
+  status                           Owner, pending owner, state of known anchorers
+  set-anchorer <address> on|off    Authorize or revoke an anchoring key
+  rotate <new> <old>               Rotation: authorize the new key, then revoke the old one
+  revoke <address>                 Emergency revocation (compromised key)
+  transfer-ownership <address>     Step 1 of the transfer (to a Safe, for example)
+  accept-ownership                 Step 2, called by the new owner
 
-Sans --send, les transactions sont seulement affichées au format Safe Transaction Builder
-(à importer dans l'app Safe et à faire signer par le quorum). Avec --send, elles sont
-envoyées avec KLIO_OWNER_KEY : uniquement si l'owner est une clé simple (développement).
+Without --send, transactions are only printed in Safe Transaction Builder format
+(import them in the Safe app and have the quorum sign). With --send, they are
+sent with KLIO_OWNER_KEY: only when the owner is a plain key (development).
 
-Variables : KLIO_REGISTRY_ADDRESS, ANCHOR_CHAIN, ANCHOR_RPC_URL, KLIO_OWNER_KEY,
-            KLIO_ANCHOR_ADDRESS / KLIO_ANCHOR_KEY (pour status).`;
+Variables: KLIO_REGISTRY_ADDRESS, ANCHOR_CHAIN, ANCHOR_RPC_URL, KLIO_OWNER_KEY,
+           KLIO_ANCHOR_ADDRESS / KLIO_ANCHOR_KEY (for status).`;
 
 const args = process.argv.slice(2);
 const send = args.includes("--send");
@@ -43,9 +43,9 @@ if (!command || command === "help" || command === "--help") {
 }
 
 const chainName = (process.env.ANCHOR_CHAIN ?? "hardhat") as (typeof ANCHOR_CHAINS)[number];
-if (!ANCHOR_CHAINS.includes(chainName)) throw new Error(`ANCHOR_CHAIN inconnu : ${chainName}`);
+if (!ANCHOR_CHAINS.includes(chainName)) throw new Error(`Unknown ANCHOR_CHAIN: ${chainName}`);
 const chain = chains[chainName];
-if (!process.env.KLIO_REGISTRY_ADDRESS) throw new Error("KLIO_REGISTRY_ADDRESS est requis");
+if (!process.env.KLIO_REGISTRY_ADDRESS) throw new Error("KLIO_REGISTRY_ADDRESS is required");
 const registry = getAddress(process.env.KLIO_REGISTRY_ADDRESS);
 const transport = http(process.env.ANCHOR_RPC_URL);
 const publicClient = createPublicClient({ chain, transport });
@@ -54,7 +54,7 @@ const read = <T>(functionName: "owner" | "pendingOwner" | "isAnchorer", fnArgs: 
     publicClient.readContract({ address: registry, abi: KlioRegistryAbi, functionName, args: fnArgs } as never) as Promise<T>;
 
 function addr(value: string | undefined, label: string): Address {
-    if (!value) throw new Error(`${label} manquante.\n\n${USAGE}`);
+    if (!value) throw new Error(`${label} is missing.\n\n${USAGE}`);
     return getAddress(value);
 }
 
@@ -69,35 +69,35 @@ switch (command) {
         const [owner, pending] = await Promise.all([read<Address>("owner"), read<Address>("pendingOwner")]);
         const code = await publicClient.getCode({ address: owner });
         console.log(`Contrat        : ${registry} (${chain.name}, ${chain.id})`);
-        console.log(`Owner          : ${owner} ${code && code !== "0x" ? "(contrat : multisig ?)" : "(clé simple : à remplacer par un Safe en production)"}`);
-        console.log(`Owner en attente : ${pending === "0x0000000000000000000000000000000000000000" ? "aucun" : pending}`);
+        console.log(`Owner         : ${owner} ${code && code !== "0x" ? "(contract: multisig?)" : "(plain key: replace with a Safe in production)"}`);
+        console.log(`Pending owner : ${pending === "0x0000000000000000000000000000000000000000" ? "none" : pending}`);
         const anchorers = [process.env.KLIO_ANCHOR_ADDRESS, process.env.KLIO_ANCHOR_KEY && privateKeyToAccount(process.env.KLIO_ANCHOR_KEY as Hex).address, ...rest]
             .filter(Boolean)
             .map((a) => getAddress(a as string));
-        for (const a of new Set(anchorers)) console.log(`Anchorer ${a} : ${(await read<boolean>("isAnchorer", [a])) ? "autorisé" : "révoqué"}`);
+        for (const a of new Set(anchorers)) console.log(`Anchorer ${a} : ${(await read<boolean>("isAnchorer", [a])) ? "authorized" : "revoked"}`);
         process.exit(0);
     }
     case "set-anchorer": {
-        const account = addr(rest[0], "Adresse");
-        if (rest[1] !== "on" && rest[1] !== "off") throw new Error("Attendu : on ou off");
+        const account = addr(rest[0], "Address");
+        if (rest[1] !== "on" && rest[1] !== "off") throw new Error("Expected: on or off");
         call(`setAnchorer(${account}, ${rest[1] === "on"})`, setAnchorer(account, rest[1] === "on"));
         break;
     }
     case "rotate": {
-        const next = addr(rest[0], "Nouvelle adresse");
-        const old = addr(rest[1], "Ancienne adresse");
+        const next = addr(rest[0], "New address");
+        const old = addr(rest[1], "Old address");
         // Ordre important : jamais de période sans clé autorisée.
         call(`setAnchorer(${next}, true)`, setAnchorer(next, true));
         call(`setAnchorer(${old}, false)`, setAnchorer(old, false));
         break;
     }
     case "revoke": {
-        const account = addr(rest[0], "Adresse");
+        const account = addr(rest[0], "Address");
         call(`setAnchorer(${account}, false)`, setAnchorer(account, false));
         break;
     }
     case "transfer-ownership": {
-        const next = addr(rest[0], "Adresse");
+        const next = addr(rest[0], "Address");
         call(`transferOwnership(${next})`, encodeFunctionData({ abi: KlioRegistryAbi, functionName: "transferOwnership", args: [next] }));
         break;
     }
@@ -105,7 +105,7 @@ switch (command) {
         call("acceptOwnership()", encodeFunctionData({ abi: KlioRegistryAbi, functionName: "acceptOwnership" }));
         break;
     default:
-        throw new Error(`Commande inconnue : ${command}\n\n${USAGE}`);
+        throw new Error(`Unknown command: ${command}\n\n${USAGE}`);
 }
 
 if (!send) {
@@ -122,7 +122,7 @@ if (!send) {
 }
 
 const ownerKey = process.env.KLIO_OWNER_KEY as Hex | undefined;
-if (!ownerKey) throw new Error("--send nécessite KLIO_OWNER_KEY (owner à clé simple). Pour un Safe, omettre --send.");
+if (!ownerKey) throw new Error("--send requires KLIO_OWNER_KEY (plain-key owner). For a Safe, omit --send.");
 const account = privateKeyToAccount(ownerKey);
 const wallet = createWalletClient({ chain, transport, account });
 for (const c of calls) {
@@ -140,11 +140,11 @@ for (const c of calls) {
                 reason = decodeErrorResult({ abi: KlioRegistryAbi, data }).errorName;
             } catch {}
         }
-        console.error(`${c.description} refusé : ${reason}`);
-        if ((await read<Address>("owner")) !== account.address) console.error(`(${account.address} n'est pas l'owner du contrat)`);
+        console.error(`${c.description} refused: ${reason}`);
+        if ((await read<Address>("owner")) !== account.address) console.error(`(${account.address} is not the contract owner)`);
         process.exit(1);
     }
     const receipt = await publicClient.waitForTransactionReceipt({ hash });
-    if (receipt.status !== "success") throw new Error(`${c.description} : transaction ${hash} annulée`);
+    if (receipt.status !== "success") throw new Error(`${c.description}: transaction ${hash} reverted`);
     console.log(`${c.description} → ${hash} (bloc ${receipt.blockNumber})`);
 }

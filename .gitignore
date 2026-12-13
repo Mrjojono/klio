@@ -43,3 +43,6 @@ ignition/deployments/chain-31337
 
 # Base GeoIP locale
 *.mmdb
+
+# Bases de géolocalisation téléchargées (bun run geo:download)
+data/geo/

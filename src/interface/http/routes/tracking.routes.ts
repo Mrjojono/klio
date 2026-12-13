@@ -5,7 +5,7 @@ import { resolveLink } from "../../../application/links/resolveLink";
 import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
-import { ClickPageResponse, LinkStatsResponse } from "../responses";
+import { ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse } from "../responses";
 import { ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, StatsQuery } from "../schemas";
 
 const CSV_COLUMNS = [
@@ -16,14 +16,26 @@ const CSV_COLUMNS = [
     "country",
     "countryCode",
     "city",
+    "region",
+    "timezone",
+    "asn",
+    "asOrg",
+    "network",
+    "language",
     "browser",
+    "browserVersion",
     "os",
+    "osVersion",
     "device",
+    "deviceModel",
     "referer",
     "refererHost",
     "isBot",
     "destinationUrl",
     "variant",
+    "utmSource",
+    "utmMedium",
+    "utmCampaign",
     "anchored",
     "userAgent",
 ] as const;
@@ -39,11 +51,31 @@ function csvCell(value: unknown): string {
 export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
     return async (app) => {
         app.get(
+            "/overview",
+            {
+                schema: {
+                    tags: ["stats"],
+                    summary: "All links: totals, time series, top links, breakdowns (default: last 7 days)",
+                    querystring: StatsQuery,
+                    response: { 200: OverviewResponse },
+                },
+            },
+            async (req) =>
+                c.useCases.getOverview.execute({
+                    from: req.query.from,
+                    to: req.query.to,
+                    interval: req.query.interval,
+                    includeBots: req.query.includeBots,
+                    limit: req.query.limit,
+                }),
+        );
+
+        app.get(
             "/links/:ref/stats",
             {
                 schema: {
                     tags: ["analytics"],
-                    summary: "Statistiques : totaux, série temporelle, répartitions, conversions, webhooks",
+                    summary: "Statistics: totals, time series, breakdowns, conversions, webhooks",
                     params: LinkParams,
                     querystring: StatsQuery,
                     response: { 200: LinkStatsResponse },
@@ -65,7 +97,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["analytics"],
-                    summary: "Journal détaillé des clics (plus récents d'abord)",
+                    summary: "Detailed click log (most recent first)",
                     params: LinkParams,
                     querystring: ClicksQuery,
                     response: { 200: ClickPageResponse },
@@ -83,7 +115,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["analytics"],
-                    summary: "Export CSV de tous les clics",
+                    summary: "CSV export of all clicks",
                     params: LinkParams,
                     querystring: ExportQuery,
                 },
@@ -118,7 +150,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["analytics"],
-                    summary: "Flux temps réel des clics (Server-Sent Events)",
+                    summary: "Real-time click stream (Server-Sent Events)",
                     querystring: EventsQuery,
                 },
             },
@@ -153,7 +185,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["conversions"],
-                    summary: "Enregistrer une conversion (lead, vente) pour un clic",
+                    summary: "Record a conversion (lead, sale) for a click",
                     body: ConversionBody,
                 },
             },
@@ -165,7 +197,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.get(
             "/links/:ref/conversions",
-            { schema: { tags: ["conversions"], params: LinkParams, querystring: ConversionsQuery } },
+            { schema: { tags: ["conversions"], summary: "Conversions of a link", params: LinkParams, querystring: ConversionsQuery, response: { 200: ConversionPageResponse } } },
             async (req) => {
                 const link = await resolveLink(c.repos.links, req.params.ref);
                 const page = await c.repos.conversions.list(link.id, req.query);

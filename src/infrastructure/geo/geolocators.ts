@@ -1,9 +1,11 @@
-import maxmind, { type CityResponse, type Reader } from "maxmind";
+import maxmind, { type AsnResponse, type CityResponse, type Reader } from "maxmind";
+import type { NetworkType } from "../../domain/entities/ClickEvent";
 import type { GeoData } from "../../domain/repositories";
 import type { IGeoLocator } from "../../domain/services";
 import { isPrivateIp } from "../security/WebhookUrlPolicy";
+import { networkFromOrg } from "./network";
 
-function isPublic(ip: string): boolean {
+export function isPublicIp(ip: string): boolean {
     try {
         return !isPrivateIp(ip);
     } catch {
@@ -21,24 +23,39 @@ export class NoopGeoLocator implements IGeoLocator {
 }
 
 /**
- * Base GeoLite2 locale : aucune IP envoyée à un tiers, lookup en microsecondes,
- * donc utilisable directement dans la redirection (routage par pays).
+ * Bases MMDB locales (MaxMind GeoLite2 ou DB-IP Lite, même format) : aucune IP envoyée à un tiers,
+ * lookup en microsecondes, donc utilisable dans la redirection (routage par pays).
+ * La base ASN, facultative, donne le réseau d'origine (FAI, entreprise, hébergeur).
  */
 export class MaxMindGeoLocator implements IGeoLocator {
-    private constructor(private readonly reader: Reader<CityResponse>) {}
+    private constructor(
+        private readonly city: Reader<CityResponse>,
+        private readonly asn: Reader<AsnResponse> | null,
+    ) {}
 
-    static async open(path: string): Promise<MaxMindGeoLocator> {
-        return new MaxMindGeoLocator(await maxmind.open<CityResponse>(path));
+    static async open(cityPath: string, asnPath?: string): Promise<MaxMindGeoLocator> {
+        const [city, asn] = await Promise.all([
+            maxmind.open<CityResponse>(cityPath),
+            asnPath ? maxmind.open<AsnResponse>(asnPath) : Promise.resolve(null),
+        ]);
+        return new MaxMindGeoLocator(city, asn);
     }
 
     lookupSync(ip: string): GeoData | null {
-        if (!isPublic(ip)) return null;
-        const res = this.reader.get(ip);
-        if (!res) return null;
+        if (!isPublicIp(ip)) return null;
+        const res = this.city.get(ip);
+        const as = this.asn?.get(ip) ?? null;
+        if (!res && !as) return null;
+        const asOrg = as?.autonomous_system_organization ?? null;
         return {
-            country: res.country?.names.en ?? null,
-            countryCode: res.country?.iso_code ?? null,
-            city: res.city?.names.en ?? null,
+            country: res?.country?.names.en ?? null,
+            countryCode: res?.country?.iso_code ?? null,
+            city: res?.city?.names.en ?? null,
+            region: res?.subdivisions?.[0]?.names.en ?? null,
+            timezone: res?.location?.time_zone ?? null,
+            asn: as?.autonomous_system_number ?? null,
+            asOrg,
+            network: asOrg ? networkFromOrg(asOrg) : null,
         };
     }
 
@@ -47,9 +64,37 @@ export class MaxMindGeoLocator implements IGeoLocator {
     }
 }
 
+type IpApiResponse = {
+    status: string;
+    message?: string;
+    query?: string;
+    country?: string;
+    countryCode?: string;
+    regionName?: string;
+    city?: string;
+    timezone?: string;
+    as?: string;
+    asname?: string;
+    org?: string;
+    isp?: string;
+    mobile?: boolean;
+    proxy?: boolean;
+    hosting?: boolean;
+};
+
+const IP_API_FIELDS = "status,message,query,country,countryCode,regionName,city,timezone,as,asname,org,isp,mobile,proxy,hosting";
+
+function ipApiNetwork(data: IpApiResponse): NetworkType | null {
+    if (data.hosting) return "hosting";
+    if (data.proxy) return "proxy";
+    if (data.mobile) return "mobile";
+    return data.isp || data.as ? "isp" : null;
+}
+
 /**
  * ip-api.com (gratuit, HTTP, 45 req/min, usage non commercial).
- * Pratique en développement ; préférer MaxMind en production.
+ * Donne aussi le réseau (ASN, hébergeur, mobile, proxy). Pratique en développement ;
+ * en production, préférer une base locale (`bun run geo:download`).
  */
 export class IpApiGeoLocator implements IGeoLocator {
     lookupSync(): GeoData | null {
@@ -57,24 +102,66 @@ export class IpApiGeoLocator implements IGeoLocator {
     }
 
     async lookup(ip: string): Promise<GeoData | null> {
-        if (!isPublic(ip)) return null;
-        const res = await fetch(
-            `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,country,countryCode,city`,
-            { signal: AbortSignal.timeout(5_000) },
-        );
-        if (res.status === 429) throw new Error("ip-api rate limit reached");
-        if (!res.ok) throw new Error(`ip-api responded ${res.status}`);
-        const data = (await res.json()) as {
-            status: string;
-            country?: string;
-            countryCode?: string;
-            city?: string;
-        };
+        if (!isPublicIp(ip)) return null;
+        const data = await IpApiGeoLocator.fetch(ip);
         if (data.status !== "success") return null;
+        const asn = data.as ? Number(/^AS(\d+)/.exec(data.as)?.[1]) || null : null;
         return {
             country: data.country ?? null,
             countryCode: data.countryCode ?? null,
             city: data.city ?? null,
+            region: data.regionName ?? null,
+            timezone: data.timezone ?? null,
+            asn,
+            asOrg: data.org || data.isp || data.asname || null,
+            network: ipApiNetwork(data),
         };
+    }
+
+    /** `ip` vide : ip-api répond pour l'adresse publique de l'appelant. */
+    static async fetch(ip: string): Promise<IpApiResponse> {
+        const res = await fetch(`http://ip-api.com/json/${encodeURIComponent(ip)}?fields=${IP_API_FIELDS}`, {
+            signal: AbortSignal.timeout(5_000),
+        });
+        if (res.status === 429) throw new Error("ip-api rate limit reached");
+        if (!res.ok) throw new Error(`ip-api responded ${res.status}`);
+        return (await res.json()) as IpApiResponse;
+    }
+}
+
+/**
+ * Développement seulement : un clic depuis la machine ou le réseau local (127.0.0.1, 192.168.x)
+ * n'a pas d'IP publique. On géolocalise alors l'adresse publique du serveur, qui est celle
+ * du visiteur puisqu'il est sur le même réseau. Sans cela, aucun pays n'apparaît en local.
+ */
+export class LocalNetworkGeoLocator implements IGeoLocator {
+    private publicIp: string | null = null;
+    private pending: Promise<string | null> | null = null;
+
+    constructor(private readonly inner: IGeoLocator) {}
+
+    private resolvePublicIp(): Promise<string | null> {
+        this.pending ??= IpApiGeoLocator.fetch("")
+            .then((d) => (this.publicIp = d.query ?? null))
+            .catch(() => {
+                this.pending = null; // nouvel essai au prochain clic
+                return null;
+            });
+        return this.pending;
+    }
+
+    lookupSync(ip: string): GeoData | null {
+        if (isPublicIp(ip)) return this.inner.lookupSync(ip);
+        if (!this.publicIp) {
+            void this.resolvePublicIp();
+            return null;
+        }
+        return this.inner.lookupSync(this.publicIp);
+    }
+
+    async lookup(ip: string): Promise<GeoData | null> {
+        if (isPublicIp(ip)) return this.inner.lookup(ip);
+        const publicIp = this.publicIp ?? (await this.resolvePublicIp());
+        return publicIp ? this.inner.lookup(publicIp) : null;
     }
 }

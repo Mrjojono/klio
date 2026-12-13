@@ -7,7 +7,7 @@ Liens courts avec **traçage complet des clics** : chaque clic est enregistré (
 | Domaine | Ce que fait Klio |
 |---|---|
 | Liens | Alias personnalisés, tags, UTM, expiration, limite de clics stricte, mot de passe, création en masse, QR code PNG/SVG |
-| Traçage | Journal détaillé de chaque clic, filtrage des robots (aperçus Slack/WhatsApp/X…), visiteurs uniques sans stocker l'IP, géolocalisation (MaxMind local ou ip-api) |
+| Traçage | Journal détaillé de chaque clic : pays, région, ville, réseau (ASN, opérateur, hébergeur/mobile), langue, navigateur et OS avec version, modèle d'appareil, provenance, UTM. Filtrage des robots (aperçus Slack/WhatsApp/X, scanners de messagerie venant de centres de données), visiteurs uniques sans stocker l'IP, géolocalisation locale (DB-IP Lite ou MaxMind) ou ip-api |
 | Analytics | Totaux, série temporelle (heure/jour), répartitions par pays, ville, navigateur, OS, appareil, provenance et variante, export CSV |
 | Temps réel | Flux SSE des clics (`/api/events`), tableau de bord web `/dashboard` |
 | Routage | Règles par pays / appareil / OS, tests A/B pondérés, transmission des paramètres de la requête |
@@ -60,8 +60,9 @@ bun install
 cp .env-example .env                 # ajuster si besoin
 docker compose up -d                 # Postgres + Redis
 bun run db:deploy                    # migrations
-bun run dev                          # API sur http://127.0.0.1:3000
-bun run dev:workers                  # dans un autre terminal
+bun run dev:all                      # migrations, puis API (http://127.0.0.1:3000) + workers dans le même terminal
+# ou séparément : bun run dev  puis, dans un autre terminal, bun run dev:workers
+# Sans les workers : pas d'ancrage, de webhooks, de géolocalisation ni de synchronisation des flux.
 ```
 
 - Tableau de bord : http://127.0.0.1:3000/dashboard
@@ -344,7 +345,11 @@ bun run typecheck
 ## En production
 
 - Définis `IP_HASH_SECRET`, `ADMIN_API_KEY` et `TRUST_PROXY` (derrière un proxy, sinon toutes les IP seront celles du proxy).
-- Préfère `GEO_PROVIDER=maxmind` : ip-api.com est limité à 45 requêtes/min, interdit en usage commercial, et reçoit les IP de tes visiteurs. MaxMind permet aussi le routage par pays dès la redirection.
+- **Géolocalisation** : `bun run geo:download` télécharge les bases gratuites DB-IP Lite (ville et ASN) dans `data/geo/`, puis `GEO_PROVIDER=maxmind`, `GEOIP_DB_PATH=data/geo/dbip-city-lite.mmdb`, `GEOIP_ASN_DB_PATH=data/geo/dbip-asn-lite.mmdb`. À relancer chaque mois. Licence CC BY 4.0 : créditer « IP geolocation by DB-IP » (https://db-ip.com). Les bases GeoLite2 de MaxMind (compte gratuit) fonctionnent avec les mêmes variables.
+  - ip-api.com (`GEO_PROVIDER=ipapi`) est limité à 45 requêtes/min, interdit en usage commercial, reçoit les IP de tes visiteurs et ne tourne que dans les workers. La base locale permet aussi le routage par pays dès la redirection.
+  - Derrière Cloudflare, CloudFront ou Vercel avec `TRUST_PROXY` actif, le pays donné par le CDN (`CF-IPCountry`…) sert de secours.
+  - En développement (`NODE_ENV=development`), un clic depuis la machine ou le réseau local (127.0.0.1, 192.168.x) est géolocalisé sur l'adresse publique de la machine. Sans cela aucun pays n'apparaît en local.
+  - Un clic venant d'un centre de données (AWS, Azure, Google Cloud, Proofpoint, Mimecast…) est marqué robot : ce sont les scanners de liens des messageries. Il reste dans le journal (`includeBots=true`).
 - `IP_STORAGE=anonymized` (défaut) suffit pour la géolocalisation et les visiteurs uniques, et limite les données personnelles (RGPD).
 - Renseigne `PROTECTED_DOMAINS` (tous les domaines de l'organisation) et, si possible, `URLHAUS_AUTH_KEY` et `SAFE_BROWSING_API_KEY`. Les workers synchronisent les flux de menaces : sans worker, l'analyse n'utilise que les heuristiques.
 - `SCAN_FAIL_MODE=warn` avertit quand une source ne répond pas à temps. C'est plus prudent, mais plus bruyant.

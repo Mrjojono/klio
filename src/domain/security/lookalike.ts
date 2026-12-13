@@ -83,7 +83,7 @@ function protectedParts(domain: string): ProtectedDomain | null {
 function compareWithBrand(label: string, suffix: string, subdomain: string, brand: ProtectedDomain): Signal | null {
     const target = brand.domain;
     if (label === brand.label && suffix !== brand.suffix) {
-        return { source: SOURCE, code: "tld_swap", score: 60, detail: `même nom que ${target}, autre extension` };
+        return { source: SOURCE, code: "tld_swap", score: 60, detail: `same name as ${target}, different extension` };
     }
     const sk = skeleton(label);
     const brandSk = skeleton(brand.label);
@@ -94,15 +94,15 @@ function compareWithBrand(label: string, suffix: string, subdomain: string, bran
     if (brand.label.length >= 4 && label !== brand.label) {
         const distance = editDistance(sk, brandSk);
         if (distance > 0 && distance <= maxDistance) {
-            return { source: SOURCE, code: "typosquat", score: 70, detail: `faute de frappe sur ${target}` };
+            return { source: SOURCE, code: "typosquat", score: 70, detail: `typo of ${target}` };
         }
     }
     const subLabels = subdomain ? subdomain.split(".") : [];
     if (subLabels.some((s) => s === brand.label || skeleton(s) === brandSk)) {
-        return { source: SOURCE, code: "brand_in_subdomain", score: 60, detail: `${target} en sous-domaine d'un autre site` };
+        return { source: SOURCE, code: "brand_in_subdomain", score: 60, detail: `${target} used as a subdomain of another site` };
     }
     if (brand.label.length >= 5 && label !== brand.label && sk.includes(brandSk)) {
-        return { source: SOURCE, code: "brand_in_domain", score: 50, detail: `contient le nom de ${target}` };
+        return { source: SOURCE, code: "brand_in_domain", score: 50, detail: `contains the name ${target}` };
     }
     return null;
 }
@@ -112,7 +112,7 @@ export function analyzeHost(hostname: string, protectedDomains: string[]): Signa
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
     const parsed = parse(host, { allowPrivateDomains: true });
     if (parsed.isIp) {
-        return [{ source: SOURCE, code: "ip_host", score: 30, detail: "adresse IP au lieu d'un nom de domaine" }];
+        return [{ source: SOURCE, code: "ip_host", score: 30, detail: "IP address instead of a domain name" }];
     }
 
     const signals: Signal[] = [];
@@ -125,7 +125,7 @@ export function analyzeHost(hostname: string, protectedDomains: string[]): Signa
                 source: SOURCE,
                 code: "mixed_script",
                 score: 60,
-                detail: `mélange d'alphabets (${[...scripts].join(", ")}) dans « ${label} »`,
+                detail: `mixed scripts (${[...scripts].join(", ")}) in "${label}"`,
             });
         }
     }
@@ -135,7 +135,7 @@ export function analyzeHost(hostname: string, protectedDomains: string[]): Signa
     if (isProtected) return signals;
 
     if (unicodeHost !== host && !signals.some((s) => s.code === "mixed_script")) {
-        signals.push({ source: SOURCE, code: "idn", score: 15, detail: `nom internationalisé : ${unicodeHost}` });
+        signals.push({ source: SOURCE, code: "idn", score: 15, detail: `internationalized name: ${unicodeHost}` });
     }
 
     if (parsed.domainWithoutSuffix) {
@@ -163,7 +163,7 @@ export function analyzeUrl(raw: string, protectedDomains: string[]): Signal[] {
     try {
         url = new URL(raw);
     } catch {
-        return [{ source: SOURCE, code: "invalid_url", score: 30, detail: "URL invalide" }];
+        return [{ source: SOURCE, code: "invalid_url", score: 30, detail: "invalid URL" }];
     }
     const signals = analyzeHost(url.hostname, protectedDomains);
     if (url.username || url.password) {
@@ -171,11 +171,11 @@ export function analyzeUrl(raw: string, protectedDomains: string[]): Signal[] {
             source: SOURCE,
             code: "credentials_in_url",
             score: 40,
-            detail: "« quelquechose@ » avant le domaine : le vrai site est après le @",
+            detail: "\"something@\" before the domain: the real site is after the @",
         });
     }
     if (url.protocol === "http:") {
-        signals.push({ source: SOURCE, code: "no_tls", score: 10, detail: "connexion non chiffrée (http)" });
+        signals.push({ source: SOURCE, code: "no_tls", score: 10, detail: "unencrypted connection (http)" });
     }
     if (!DEFAULT_PORTS.has(url.port)) {
         signals.push({ source: SOURCE, code: "unusual_port", score: 10, detail: `port ${url.port}` });

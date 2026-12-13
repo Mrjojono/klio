@@ -88,7 +88,7 @@ export class CampaignAdmin {
     }
 
     async launch(id: string, now = new Date()): Promise<{ queued: number }> {
-        if (!this.mailerConfigured) throw new BusinessRuleError("MAILER_NOT_CONFIGURED", "SMTP_URL and MAIL_FROM are required");
+        if (!this.mailerConfigured) throw new BusinessRuleError("MAILER_NOT_CONFIGURED", "E-mail sending is not configured: set SMTP_URL and MAIL_FROM on the server");
         const campaign = await this.require(id);
         if (campaign.status !== "DRAFT") throw new BusinessRuleError("CAMPAIGN_NOT_DRAFT", `Campaign is ${campaign.status}`);
         const { targets } = await this.campaigns.stats(id);

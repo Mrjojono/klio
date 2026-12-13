@@ -1,3 +1,9 @@
+/**
+ * Type de réseau d'origine. `hosting` (centre de données) signale presque toujours un robot :
+ * scanner de messagerie (Safe Links, Proofpoint…), aperçu de lien, crawler.
+ */
+export type NetworkType = "isp" | "mobile" | "hosting" | "proxy";
+
 export type ClickEvent = {
     id: string;
     linkId: string;
@@ -6,15 +12,27 @@ export type ClickEvent = {
     country: string | null;
     countryCode: string | null;
     city: string | null;
+    region: string | null;
+    timezone: string | null;
+    asn: number | null;
+    asOrg: string | null;
+    network: NetworkType | null;
+    language: string | null;
     userAgent: string;
     browser: string | null;
+    browserVersion: string | null;
     os: string | null;
+    osVersion: string | null;
     device: string | null;
+    deviceModel: string | null;
     referer: string | null;
     refererHost: string | null;
     isBot: boolean;
     destinationUrl: string | null;
     variant: string | null;
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
     clickedAt: Date;
     enrichedAt: Date | null;
     anchorId: string | null;

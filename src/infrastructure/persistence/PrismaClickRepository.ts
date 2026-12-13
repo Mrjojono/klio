@@ -43,10 +43,10 @@ export class PrismaClickRepository implements IClickRepository {
         return row ? toClick(row) : null;
     }
 
-    async markEnriched(id: string, geo: GeoData | null, at: Date): Promise<boolean> {
+    async markEnriched(id: string, geo: GeoData | null, at: Date, isBot?: boolean): Promise<boolean> {
         const { count } = await this.prisma.clickEvent.updateMany({
             where: { id, enrichedAt: null },
-            data: { ...(geo ?? {}), enrichedAt: at },
+            data: { ...(geo ?? {}), ...(isBot ? { isBot: true } : {}), enrichedAt: at },
         });
         return count === 1;
     }

@@ -1,6 +1,6 @@
 import type { Anchor } from "./entities/Anchor";
 import type { AuditEntry, AuditKind } from "./entities/Audit";
-import type { ClickEvent, NewClickEvent } from "./entities/ClickEvent";
+import type { ClickEvent, NetworkType, NewClickEvent } from "./entities/ClickEvent";
 import type { Conversion, ConversionType } from "./entities/Conversion";
 import type { Link, LinkStatus } from "./entities/Link";
 import type {
@@ -54,7 +54,17 @@ export type ClickListQuery = PageQuery & {
     to?: Date;
 };
 
-export type GeoData = { country: string | null; countryCode: string | null; city: string | null };
+/** Résultat d'une géolocalisation d'IP. Les champs réseau dépendent du fournisseur. */
+export type GeoData = {
+    country: string | null;
+    countryCode: string | null;
+    city: string | null;
+    region?: string | null;
+    timezone?: string | null;
+    asn?: number | null;
+    asOrg?: string | null;
+    network?: NetworkType | null;
+};
 
 export type ClickWithLinkCode = ClickEvent & { linkCode: string };
 
@@ -70,7 +80,7 @@ export interface IClickRepository {
     recordCounted(click: NewClickEvent, now: Date): Promise<CountedClickResult>;
     findById(id: string): Promise<ClickEvent | null>;
     /** Renvoie true si le clic n'était pas encore enrichi (première exécution). */
-    markEnriched(id: string, geo: GeoData | null, at: Date): Promise<boolean>;
+    markEnriched(id: string, geo: GeoData | null, at: Date, isBot?: boolean): Promise<boolean>;
     list(linkId: string, query: ClickListQuery): Promise<Page<ClickEvent>>;
     findUnenriched(before: Date, limit: number): Promise<ClickEvent[]>;
     findAnchorable(enrichedBefore: Date, limit: number): Promise<ClickWithLinkCode[]>;

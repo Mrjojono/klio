@@ -2,19 +2,19 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { anchorView } from "../../../application/anchors/Proofs";
 import type { Container } from "../../../container";
 import { NotFoundError } from "../../../domain/errors";
-import { AuditPageResponse } from "../responses";
+import { AnchorPageResponse, AnchorResponse, AuditPageResponse, AuditProofResponse, QueuedResponse } from "../responses";
 import { AuditQuery, IdParams, PageQuery } from "../schemas";
 
 export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
     const tags = ["anchoring"];
 
     return async (app) => {
-        app.get("/anchors", { schema: { tags, querystring: PageQuery } }, async (req) => {
+        app.get("/anchors", { schema: { tags, summary: "Anchoring batches (most recent first)", querystring: PageQuery, response: { 200: AnchorPageResponse } } }, async (req) => {
             const page = await c.repos.anchors.list(req.query);
             return { items: page.items.map((a) => anchorView(a, c.registry)), nextCursor: page.nextCursor };
         });
 
-        app.get("/anchors/:id", { schema: { tags, params: IdParams } }, async (req) => {
+        app.get("/anchors/:id", { schema: { tags, params: IdParams, response: { 200: AnchorResponse } } }, async (req) => {
             const anchor = await c.repos.anchors.findById(req.params.id);
             if (!anchor) throw new NotFoundError("Anchor");
             return anchorView(anchor, c.registry);
@@ -22,10 +22,10 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.post(
             "/anchors/run",
-            { schema: { tags, summary: "Lancer un lot d'ancrage maintenant (sinon : ANCHOR_CRON)" } },
+            { schema: { tags, summary: "Run an anchoring batch now (otherwise: ANCHOR_CRON)", response: { 202: QueuedResponse } } },
             async (_req, reply) => {
                 await c.jobs.enqueue("anchor.run", { trigger: "manual" });
-                return reply.code(202).send({ queued: true });
+                return reply.code(202).send({ queued: true as const });
             },
         );
 
@@ -34,7 +34,7 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["audit"],
-                    summary: "Journal d'audit de sécurité (ancré avec les clics)",
+                    summary: "Security audit log (anchored with clicks)",
                     querystring: AuditQuery,
                     response: { 200: AuditPageResponse },
                 },
@@ -63,8 +63,9 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags: ["audit"],
-                    summary: "Preuve qu'une décision de sécurité est journalisée et intacte (et vérification on-chain)",
+                    summary: "Proof that a security decision is logged and unaltered (with on-chain check)",
                     params: IdParams,
+                    response: { 200: AuditProofResponse },
                 },
             },
             async (req) => c.useCases.getAuditProof.execute(req.params.id),
@@ -72,7 +73,7 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.get(
             "/clicks/:id/proof",
-            { schema: { tags, summary: "Preuve d'inclusion d'un clic (et vérification on-chain)", params: IdParams } },
+            { schema: { tags, summary: "Inclusion proof of a click (with on-chain check)", params: IdParams } },
             async (req) => c.useCases.getClickProof.execute(req.params.id),
         );
     };

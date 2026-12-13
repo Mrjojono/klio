@@ -14,7 +14,7 @@ export function authRoutes(c: Container, sessions: Sessions | null): FastifyPlug
         `${SESSION_COOKIE}=${value}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${maxAgeS}${secure ? "; Secure" : ""}`;
 
     return async (app) => {
-        app.get("/auth/session", { schema: { tags: ["auth"], summary: "État de la session", response: { 200: SessionResponse } } }, async (req) => ({
+        app.get("/auth/session", { schema: { tags: ["auth"], summary: "Session status", response: { 200: SessionResponse } } }, async (req) => ({
             required: sessions != null,
             authenticated: sessions == null || sessions.verify(readCookie(req, SESSION_COOKIE)),
         }));
@@ -24,7 +24,7 @@ export function authRoutes(c: Container, sessions: Sessions | null): FastifyPlug
             {
                 schema: {
                     tags: ["auth"],
-                    summary: "Ouvrir une session (console web)",
+                    summary: "Open a session (web console)",
                     body: LoginBody,
                     response: { 200: LoginResponse, 401: ErrorResponse },
                 },
