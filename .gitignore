@@ -46,3 +46,10 @@ ignition/deployments/chain-31337
 
 # Bases de géolocalisation téléchargées (bun run geo:download)
 data/geo/
+
+# État local de Concord (contient une clé de machine)
+.concord/
+
+# Sorties de compilation Hardhat (régénérées par ./hh.sh compile)
+cache/
+artifacts/
