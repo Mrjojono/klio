@@ -228,6 +228,25 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(moved.entryIntact).toBe(false);
     });
 
+    it("console web : connexion par cookie, CSRF, déconnexion", async () => {
+        const bad = await app.inject({ method: "POST", url: "/api/auth/login", payload: { apiKey: "nope" } });
+        expect(bad.statusCode).toBe(401);
+        const login = await app.inject({ method: "POST", url: "/api/auth/login", payload: { apiKey: ADMIN_KEY } });
+        const setCookie = String(login.headers["set-cookie"]);
+        expect(setCookie).toContain("HttpOnly");
+        expect(setCookie).toContain("SameSite=Strict");
+        const cookie = setCookie.split(";")[0]!;
+
+        expect((await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } })).json() as unknown).toEqual({ required: true, authenticated: true });
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: { cookie } })).statusCode).toBe(200);
+        const payload = { targetUrl: "https://example.com" };
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: { cookie }, payload })).statusCode).toBe(403);
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: { cookie, "x-requested-with": "klio" }, payload })).statusCode).toBe(201);
+
+        const out = await app.inject({ method: "POST", url: "/api/auth/logout" });
+        expect(String(out.headers["set-cookie"])).toContain("Max-Age=0");
+    });
+
     it("analyse groupée pour les passerelles mail (rspamd)", async () => {
         const res = await app.inject({
             method: "POST",

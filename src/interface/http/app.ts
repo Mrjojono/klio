@@ -10,7 +10,8 @@ import {
     type ZodTypeProvider,
 } from "fastify-type-provider-zod";
 import type { Container } from "../../container";
-import { adminGuard, redactUrl } from "./auth";
+import { adminGuard, Sessions, redactUrl } from "./auth";
+import { authRoutes } from "./routes/auth.routes";
 import { registerErrorHandling } from "./errors";
 import { anchorRoutes } from "./routes/anchors.routes";
 import { campaignRoutes } from "./routes/campaigns.routes";
@@ -74,9 +75,11 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
         c.logger.warn("ADMIN_API_KEY non défini : l'API de gestion /api est accessible sans authentification");
     }
 
+    const sessions = c.env.ADMIN_API_KEY ? new Sessions(c.env.ADMIN_API_KEY) : null;
+    await app.register(authRoutes(c, sessions), { prefix: "/api" });
     await app.register(
         async (api) => {
-            api.addHook("onRequest", adminGuard(c.env.ADMIN_API_KEY));
+            api.addHook("onRequest", adminGuard(c.env.ADMIN_API_KEY, sessions));
             await api.register(linkRoutes(c));
             await api.register(trackingRoutes(c));
             await api.register(webhookRoutes(c));

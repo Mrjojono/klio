@@ -81,6 +81,7 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 
 | Méthode | Route | Rôle |
 |---|---|---|
+| `GET` `POST` | `/api/auth/session` · `/api/auth/login` · `/api/auth/logout` | Session de la console web (cookie `httpOnly`, `SameSite=Strict`) |
 | `POST` | `/api/links` · `/api/links/bulk` | Créer un ou plusieurs liens |
 | `GET` | `/api/links?status=&tag=&q=&cursor=` | Lister (pagination par curseur) |
 | `GET` `PATCH` `DELETE` | `/api/links/:ref` | Lire, modifier (`null` efface un champ), supprimer |
@@ -109,6 +110,12 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 | `POST` | `/:code/report` | Signaler un lien (public, 5/h par IP) |
 | `GET` | `/s/:jeton` | Lien protégé d'e-mail : vérification au clic puis redirection |
 | `GET` `POST` | `/verify/:code` · `/verify/:code/report.json` · `/verify` | Vérification publique |
+
+### Console web
+
+La console ([klio-web](../klio-web), SvelteKit) se connecte avec `POST /api/auth/login { apiKey }`. La clé admin est échangée contre un cookie de session signé valable 12 h. Changer `ADMIN_API_KEY` invalide toutes les sessions. Avec ce cookie, toute écriture doit porter l'en-tête `X-Requested-With` (protection anti-CSRF). Les scripts et intégrations continuent d'utiliser `Authorization: Bearer`.
+
+Les réponses principales ont un schéma Zod (`src/interface/http/responses.ts`). Il documente l'OpenAPI dont la console génère ses types, et il retire à l'envoi tout champ non déclaré.
 
 ## Webhooks
 

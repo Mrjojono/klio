@@ -2,6 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { anchorView } from "../../../application/anchors/Proofs";
 import type { Container } from "../../../container";
 import { NotFoundError } from "../../../domain/errors";
+import { AuditPageResponse } from "../responses";
 import { AuditQuery, IdParams, PageQuery } from "../schemas";
 
 export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
@@ -35,6 +36,7 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
                     tags: ["audit"],
                     summary: "Journal d'audit de sécurité (ancré avec les clics)",
                     querystring: AuditQuery,
+                    response: { 200: AuditPageResponse },
                 },
             },
             async (req) => {

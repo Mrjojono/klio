@@ -5,6 +5,7 @@ import { resolveLink } from "../../../application/links/resolveLink";
 import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
+import { ClickPageResponse, LinkStatsResponse } from "../responses";
 import { ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, StatsQuery } from "../schemas";
 
 const CSV_COLUMNS = [
@@ -45,6 +46,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     summary: "Statistiques : totaux, série temporelle, répartitions, conversions, webhooks",
                     params: LinkParams,
                     querystring: StatsQuery,
+                    response: { 200: LinkStatsResponse },
                 },
             },
             async (req) =>
@@ -66,6 +68,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     summary: "Journal détaillé des clics (plus récents d'abord)",
                     params: LinkParams,
                     querystring: ClicksQuery,
+                    response: { 200: ClickPageResponse },
                 },
             },
             async (req) => {

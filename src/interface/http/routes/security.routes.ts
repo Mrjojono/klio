@@ -5,6 +5,12 @@ import { reasonsOf } from "../../../application/security/ClickProtection";
 import type { Verdict } from "../../../domain/security/risk";
 import { presentLink, presentScan } from "../presenters";
 import {
+    CheckBatchResponse,
+    ScanResponse,
+    SecurityEventPageResponse,
+    SecuritySummaryResponse,
+} from "../responses";
+import {
     AbuseReportsQuery,
     CheckBatchBody,
     CheckBody,
@@ -45,6 +51,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
                     tags: ["security"],
                     summary: "Analyser une URL : destination finale, score, signaux, capture d'écran",
                     body: CheckBody,
+                    response: { 200: ScanResponse },
                 },
             },
             async (req) =>
@@ -66,6 +73,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
                     tags: ["security"],
                     summary: "Analyse groupée rapide (passerelles mail : module rspamd, filtres)",
                     body: CheckBatchBody,
+                    response: { 200: CheckBatchResponse },
                 },
             },
             async (req) => {
@@ -98,7 +106,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             },
         );
 
-        app.get("/scans/:id", { schema: { tags: ["security"], params: IdParams } }, async (req) => {
+        app.get("/scans/:id", { schema: { tags: ["security"], params: IdParams, response: { 200: ScanResponse } } }, async (req) => {
             const scan = await c.repos.scans.findById(req.params.id);
             if (!scan) throw new NotFoundError("Scan");
             return presentScan(scan);
@@ -172,13 +180,20 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.get(
             "/security/events",
-            { schema: { tags: ["security"], summary: "Décisions prises au clic", querystring: SecurityEventsQuery } },
+            {
+                schema: {
+                    tags: ["security"],
+                    summary: "Décisions prises au clic",
+                    querystring: SecurityEventsQuery,
+                    response: { 200: SecurityEventPageResponse },
+                },
+            },
             async (req) => c.repos.securityEvents.list(req.query),
         );
 
         app.get(
             "/security/summary",
-            { schema: { tags: ["security"], querystring: SummaryQuery } },
+            { schema: { tags: ["security"], querystring: SummaryQuery, response: { 200: SecuritySummaryResponse } } },
             async (req) => c.repos.securityEvents.summary(new Date(Date.now() - req.query.days * 86_400_000)),
         );
 
