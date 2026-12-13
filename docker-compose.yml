@@ -1,23 +1,45 @@
 services:
   postgres:
-    image: postgres:15
-    container_name: postgres_db
-    restart: always
+    image: postgres:16-alpine
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: joan
-      POSTGRES_PASSWORD: REMOVED
-      POSTGRES_DB: klio
+      POSTGRES_USER: ${POSTGRES_USER:-klio}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-klio}
+      POSTGRES_DB: ${POSTGRES_DB:-klio}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-klio}"]
+      interval: 5s
+      retries: 10
 
   redis:
-    image: redis:7
-    container_name: redis_cache
-    restart: always
+    image: redis:7-alpine
+    restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  # Captures d'écran du vérificateur : Chromium isolé dans son conteneur.
+  # Activer avec SCREENSHOT_URL=http://127.0.0.1:3001 (profil "screenshots").
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    profiles: ["screenshots"]
+    restart: unless-stopped
+    command:
+      - gotenberg
+      # Pas de file:// ni de réseau privé depuis le navigateur.
+      - --chromium-deny-list=^(file:|https?://(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|169\.254\.)).*
+    ports:
+      - "127.0.0.1:${GOTENBERG_PORT:-3001}:3000"
 
 volumes:
   postgres_data:
+  redis_data:

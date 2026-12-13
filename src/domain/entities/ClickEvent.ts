@@ -1,33 +1,28 @@
-
-export type ClickEventProps = {
+export type ClickEvent = {
     id: string;
     linkId: string;
-    ip: string;
-    country?: string | null;
-    city?: string | null;
-    userAgent: string;
-    referer?: string | null;
-    clickedAt?: Date;
-};
-
-export class ClickEvent {
-    id: string;
-    linkId: string;
-    ip: string;
+    ip: string | null;
+    ipHash: string | null;
     country: string | null;
+    countryCode: string | null;
     city: string | null;
     userAgent: string;
+    browser: string | null;
+    os: string | null;
+    device: string | null;
     referer: string | null;
+    refererHost: string | null;
+    isBot: boolean;
+    destinationUrl: string | null;
+    variant: string | null;
     clickedAt: Date;
+    enrichedAt: Date | null;
+    anchorId: string | null;
+    leafIndex: number | null;
+    leafHash: string | null;
+};
 
-    constructor(props: ClickEventProps) {
-        this.id = props.id;
-        this.linkId = props.linkId;
-        this.ip = props.ip;
-        this.country = props.country ?? null;
-        this.city = props.city ?? null;
-        this.userAgent = props.userAgent;
-        this.referer = props.referer ?? null;
-        this.clickedAt = props.clickedAt ?? new Date();
-    }
-}
+export type NewClickEvent = Omit<
+    ClickEvent,
+    "enrichedAt" | "anchorId" | "leafIndex" | "leafHash"
+> & { enrichedAt?: Date | null };

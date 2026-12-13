@@ -1,0 +1,195 @@
+import type { UrlAssessor } from "../../src/application/security/UrlScanner";
+import type { ClickEvent, NewClickEvent } from "../../src/domain/entities/ClickEvent";
+import type { UrlScan } from "../../src/domain/entities/Security";
+import type { Verdict } from "../../src/domain/security/risk";
+import { Link, LinkStatus, type LinkProps } from "../../src/domain/entities/Link";
+import { DeliveryStatus, type WebhookDelivery } from "../../src/domain/entities/WebhookDelivery";
+import { ConflictError } from "../../src/domain/errors";
+import type {
+    CountedClickResult,
+    ILinkRepository,
+    IWebhookRepository,
+    NewWebhookDelivery,
+} from "../../src/domain/repositories";
+import type { IJobQueue, JobMap, JobName, Logger } from "../../src/domain/services";
+
+export const silentLogger: Logger = { info() {}, warn() {}, error() {} };
+
+export function makeLink(overrides: Partial<LinkProps> = {}): Link {
+    const now = new Date("2026-01-01T00:00:00Z");
+    return new Link({
+        id: crypto.randomUUID(),
+        code: "abc12345",
+        targetUrl: "https://example.com/",
+        title: null,
+        description: null,
+        imageUrl: null,
+        tags: [],
+        passwordHash: null,
+        routing: null,
+        trackConversions: false,
+        publicStats: false,
+        expiresAt: null,
+        maxClicks: null,
+        clickCount: 0,
+        status: LinkStatus.ACTIVE,
+        webhookUrl: null,
+        webhookSecret: null,
+        blockedReason: null,
+        blockedAt: null,
+        lastScanAt: null,
+        riskScore: null,
+        createdAt: now,
+        updatedAt: now,
+        ...overrides,
+    });
+}
+
+export class InMemoryLinks implements ILinkRepository {
+    readonly byId = new Map<string, Link>();
+    /** Codes qui provoquent une collision au prochain create (simulation). */
+    collisions = 0;
+
+    constructor(links: Link[] = []) {
+        for (const l of links) this.byId.set(l.id, l);
+    }
+    async create(link: Link) {
+        if (this.collisions > 0) {
+            this.collisions--;
+            throw new ConflictError("CODE_TAKEN", "taken");
+        }
+        if ([...this.byId.values()].some((l) => l.code === link.code)) throw new ConflictError("CODE_TAKEN", "taken");
+        this.byId.set(link.id, link);
+        return link;
+    }
+    async findById(id: string) {
+        return this.byId.get(id) ?? null;
+    }
+    async findByCode(code: string) {
+        return [...this.byId.values()].find((l) => l.code === code) ?? null;
+    }
+    async update(link: Link) {
+        this.byId.set(link.id, link);
+        return link;
+    }
+    async delete(id: string) {
+        this.byId.delete(id);
+    }
+    async list() {
+        return { items: [...this.byId.values()], nextCursor: null };
+    }
+    async transitionStatus(id: string, from: LinkStatus, to: LinkStatus) {
+        const link = this.byId.get(id);
+        if (!link || link.status !== from) return false;
+        this.byId.set(id, link.with({ status: to }));
+        return true;
+    }
+    async findExpiredActive(now: Date) {
+        return [...this.byId.values()].filter((l) => l.status === LinkStatus.ACTIVE && l.isExpiredAt(now));
+    }
+    async block(id: string, reason: string, at: Date) {
+        const link = this.byId.get(id);
+        if (!link || link.status !== LinkStatus.ACTIVE) return false;
+        this.byId.set(id, link.with({ status: LinkStatus.BLOCKED, blockedReason: reason, blockedAt: at }));
+        return true;
+    }
+    async markScanned(id: string, riskScore: number, at: Date) {
+        const link = this.byId.get(id);
+        if (link) this.byId.set(id, new Link({ ...link.toProps(), riskScore, lastScanAt: at }));
+    }
+    async findDueForRescan(before: Date) {
+        return [...this.byId.values()].filter(
+            (l) => l.status === LinkStatus.ACTIVE && (l.lastScanAt == null || l.lastScanAt < before),
+        );
+    }
+}
+
+export function makeScan(url: string, verdict: Verdict = "ALLOW", score = 0, overrides: Partial<UrlScan> = {}): UrlScan {
+    return {
+        id: crypto.randomUUID(),
+        url,
+        urlHash: "h",
+        finalUrl: url,
+        chain: [{ url, status: 200 }],
+        signals: score ? [{ source: "test", code: "test_signal", score, detail: "signal de test" }] : [],
+        score,
+        verdict,
+        incomplete: [],
+        trigger: "click",
+        durationMs: 1,
+        hasScreenshot: false,
+        createdAt: new Date(),
+        ...overrides,
+    };
+}
+
+/** Analyseur factice : verdict par URL (préfixe), ALLOW sinon. */
+export class FakeScanner implements UrlAssessor {
+    readonly calls: { url: string; trigger: string }[] = [];
+    constructor(private readonly verdicts: Record<string, [Verdict, number]> = {}) {}
+    async scan(url: string, options: { trigger: string }) {
+        this.calls.push({ url, trigger: options.trigger });
+        const hit = Object.entries(this.verdicts).find(([prefix]) => url.startsWith(prefix));
+        return makeScan(url, hit?.[1][0] ?? "ALLOW", hit?.[1][1] ?? 0);
+    }
+}
+
+/** Implémente seulement ce dont la redirection a besoin. */
+export class InMemoryClicks {
+    readonly clicks: ClickEvent[] = [];
+    constructor(private readonly links: InMemoryLinks) {}
+
+    async create(click: NewClickEvent) {
+        const full = { ...click, enrichedAt: null, anchorId: null, leafIndex: null, leafHash: null };
+        this.clicks.push(full);
+        return full;
+    }
+    async recordCounted(click: NewClickEvent, now: Date): Promise<CountedClickResult> {
+        const link = this.links.byId.get(click.linkId)!;
+        if (link.unavailableReason(now)) return { accepted: false };
+        const updated = new Link({ ...link.toProps(), clickCount: link.clickCount + 1 });
+        this.links.byId.set(link.id, updated);
+        await this.create(click);
+        return { accepted: true, clickCount: updated.clickCount, maxClicks: updated.maxClicks };
+    }
+}
+
+export class RecordingJobs implements IJobQueue {
+    readonly jobs: { name: JobName; payload: unknown }[] = [];
+    async enqueue<K extends JobName>(name: K, payload: JobMap[K]) {
+        this.jobs.push({ name, payload });
+    }
+}
+
+export class InMemoryWebhooks implements IWebhookRepository {
+    readonly rows = new Map<string, WebhookDelivery>();
+    async create(d: NewWebhookDelivery) {
+        const row: WebhookDelivery = {
+            ...d,
+            status: DeliveryStatus.PENDING,
+            attempts: 0,
+            lastStatusCode: null,
+            lastError: null,
+            deliveredAt: null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+        };
+        this.rows.set(d.id, row);
+        return row;
+    }
+    async findById(id: string) {
+        return this.rows.get(id) ?? null;
+    }
+    async recordAttempt(id: string, data: Partial<WebhookDelivery>) {
+        this.rows.set(id, { ...this.rows.get(id)!, ...data });
+    }
+    async resetForRedelivery(id: string) {
+        this.rows.set(id, { ...this.rows.get(id)!, status: DeliveryStatus.PENDING });
+    }
+    async list() {
+        return { items: [...this.rows.values()], nextCursor: null };
+    }
+    async statsByLink() {
+        return { total: 0, delivered: 0, failed: 0, pending: 0, lastDeliveryAt: null };
+    }
+}

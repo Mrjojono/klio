@@ -1,0 +1,257 @@
+import { readFile } from "node:fs/promises";
+import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
+import QRCode from "qrcode";
+import { z } from "zod";
+import type { Container } from "../../../container";
+import { reasonsOf } from "../../../application/security/ClickProtection";
+import { LinkUnavailableError, NotFoundError, UrlBlockedError } from "../../../domain/errors";
+import {
+    blockedPage,
+    notFoundPage,
+    passwordPage,
+    previewPage,
+    trainingPage,
+    unavailablePage,
+    verifyPage,
+    warningPage,
+} from "../views";
+import { AbuseReportBody, QrQuery, ReportQuery, VerifyBody } from "../schemas";
+
+const CodeParams = z.object({ code: z.string().min(1).max(64) });
+const TokenParams = z.object({ token: z.string().min(8).max(4_096) });
+const ACK_PARAM = "klio_ack";
+/** GIF transparent 1×1 (pixel d'ouverture des exercices). */
+const PIXEL = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+const DASHBOARD_PATH = new URL("../../../../public/dashboard.html", import.meta.url);
+
+function stringQuery(query: unknown): Record<string, string> {
+    return Object.fromEntries(
+        Object.entries((query ?? {}) as Record<string, unknown>).filter(
+            (e): e is [string, string] => typeof e[1] === "string",
+        ),
+    );
+}
+
+export function publicRoutes(c: Container): FastifyPluginAsyncZod {
+    const base = c.env.PUBLIC_BASE_URL.replace(/\/$/, "");
+    const html = "text/html; charset=utf-8";
+    const userAgentOf = (headers: Record<string, unknown>) =>
+        typeof headers["user-agent"] === "string" ? headers["user-agent"] : "unknown";
+
+    return async (app) => {
+        app.get("/health", { schema: { tags: ["system"] } }, async (_req, reply) => {
+            const [db, redis] = await Promise.all([
+                c.prisma.$queryRaw`SELECT 1`.then(() => true, () => false),
+                c.redis.ping().then(() => true, () => false),
+            ]);
+            return reply.code(db && redis ? 200 : 503).send({ status: db && redis ? "ok" : "degraded", db, redis });
+        });
+
+        app.get("/favicon.ico", { schema: { hide: true } }, async (_req, reply) => reply.code(204).send());
+        app.get("/robots.txt", { schema: { hide: true } }, async (_req, reply) =>
+            reply.type("text/plain").send("User-agent: *\nDisallow: /\n"),
+        );
+
+        app.get("/dashboard", { schema: { hide: true } }, async (_req, reply) =>
+            reply.type("text/html; charset=utf-8").send(await readFile(DASHBOARD_PATH, "utf8")),
+        );
+
+        // --- Vérification publique ---------------------------------------------------
+
+        app.get("/verify/:code", { schema: { tags: ["verification"], params: CodeParams } }, async (req, reply) => {
+            try {
+                const report = await c.useCases.verificationReport.execute(req.params.code, { limit: 1_000 });
+                return reply.type("text/html; charset=utf-8").send(verifyPage(report));
+            } catch (err) {
+                if (err instanceof NotFoundError) return reply.code(404).type("text/html").send(notFoundPage());
+                throw err;
+            }
+        });
+
+        app.get(
+            "/verify/:code/report.json",
+            {
+                schema: {
+                    tags: ["verification"],
+                    summary: "Preuves Merkle de tous les clics ancrés d'un lien public",
+                    params: CodeParams,
+                    querystring: ReportQuery,
+                },
+            },
+            async (req) => c.useCases.verificationReport.execute(req.params.code, req.query),
+        );
+
+        app.post(
+            "/verify",
+            {
+                schema: {
+                    tags: ["verification"],
+                    summary: "Vérifier une preuve (localement et sur la chaîne)",
+                    body: VerifyBody,
+                },
+            },
+            async (req) => c.useCases.verifyProof.execute(req.body),
+        );
+
+        // --- Lien court ---------------------------------------------------------------
+
+        app.get(
+            "/:code/qr",
+            { schema: { tags: ["links"], summary: "QR code du lien court", params: CodeParams, querystring: QrQuery } },
+            async (req, reply) => {
+                const link = await c.repos.links.findByCode(req.params.code);
+                if (!link) throw new NotFoundError("Link");
+                const url = `${base}/${link.code}`;
+                const options = { errorCorrectionLevel: "H" as const, margin: 2, width: req.query.size };
+                reply.header("cache-control", "public, max-age=86400");
+                if (req.query.format === "svg") {
+                    return reply.type("image/svg+xml").send(await QRCode.toString(url, { ...options, type: "svg" }));
+                }
+                return reply.type("image/png").send(await QRCode.toBuffer(url, { ...options, type: "png" }));
+            },
+        );
+
+        const redirect = async (
+            req: { params: { code: string }; query: unknown; ip: string; headers: Record<string, unknown> },
+            reply: import("fastify").FastifyReply,
+            password?: string,
+        ) => {
+            const code = req.params.code;
+            const { [ACK_PARAM]: ack, ...query } = stringQuery(req.query);
+            try {
+                const outcome = await c.useCases.resolveRedirect.execute({
+                    code,
+                    ip: req.ip,
+                    userAgent: userAgentOf(req.headers),
+                    referer: typeof req.headers.referer === "string" ? req.headers.referer : null,
+                    query,
+                    password,
+                    ack,
+                });
+                reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex");
+                switch (outcome.kind) {
+                    case "redirect":
+                        // 303 après un formulaire, pour que le navigateur suive en GET.
+                        return reply.redirect(outcome.url, password !== undefined ? 303 : 302);
+                    case "password":
+                        return reply
+                            .code(outcome.invalid ? 401 : 200)
+                            .type("text/html; charset=utf-8")
+                            .send(passwordPage(code, outcome.invalid));
+                    case "preview":
+                        return reply.type("text/html; charset=utf-8").send(previewPage(outcome.link, `${base}/${code}`));
+                    case "warning": {
+                        const params = new URLSearchParams({ ...query, [ACK_PARAM]: outcome.ack });
+                        return reply
+                            .type(html)
+                            .send(warningPage(outcome.url, reasonsOf(outcome.scan), `/${encodeURIComponent(code)}?${params}`));
+                    }
+                }
+            } catch (err) {
+                if (err instanceof NotFoundError) {
+                    return reply.code(404).type("text/html; charset=utf-8").send(notFoundPage());
+                }
+                if (err instanceof UrlBlockedError) {
+                    return reply.code(403).type(html).send(blockedPage(err.reasons));
+                }
+                if (err instanceof LinkUnavailableError) {
+                    return reply
+                        .code(err.reason === "blocked" ? 403 : 410)
+                        .type("text/html; charset=utf-8")
+                        .send(unavailablePage(err.reason));
+                }
+                throw err;
+            }
+        };
+
+        // --- Liens protégés des e-mails ---------------------------------------------------
+
+        app.get(
+            "/s/:token",
+            { schema: { tags: ["mail"], summary: "Lien protégé : vérification au clic puis redirection", params: TokenParams } },
+            async (req, reply) => {
+                const url = c.safeLinks.unwrap(req.params.token);
+                reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex");
+                if (!url) return reply.code(404).type(html).send(notFoundPage());
+                const { [ACK_PARAM]: ack } = stringQuery(req.query);
+                try {
+                    const outcome = await c.safeLinks.open(url, {
+                        ipHash: c.ipPrivacy.hash(req.ip),
+                        userAgent: userAgentOf(req.headers),
+                        ack,
+                    });
+                    if (outcome.kind === "redirect") return reply.redirect(outcome.url, 302);
+                    const continueUrl = `/s/${req.params.token}?${new URLSearchParams({ [ACK_PARAM]: outcome.ack })}`;
+                    return reply.type(html).send(warningPage(outcome.url, reasonsOf(outcome.scan), continueUrl));
+                } catch (err) {
+                    if (err instanceof UrlBlockedError) return reply.code(403).type(html).send(blockedPage(err.reasons));
+                    throw err;
+                }
+            },
+        );
+
+        // --- Exercices de phishing -------------------------------------------------------
+
+        app.get("/p/:token", { schema: { hide: true, params: TokenParams } }, async (req, reply) => {
+            reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex");
+            const tracked = await c.useCases.campaignTracker.click(req.params.token, userAgentOf(req.headers));
+            if (!tracked) return reply.code(404).type(html).send(notFoundPage());
+            if (tracked.trainingUrl) return reply.redirect(tracked.trainingUrl, 302);
+            return reply.type(html).send(trainingPage(tracked.campaignName));
+        });
+
+        app.get("/p/:token/o.gif", { schema: { hide: true, params: TokenParams } }, async (req, reply) => {
+            await c.useCases.campaignTracker.open(req.params.token, userAgentOf(req.headers));
+            return reply.header("cache-control", "private, no-store").type("image/gif").send(PIXEL);
+        });
+
+        app.post(
+            "/p/:token/report",
+            {
+                schema: { tags: ["campaigns"], summary: "Signaler un e-mail d'exercice (bouton « signaler »)", params: TokenParams },
+                config: { rateLimit: { max: 20, timeWindow: "1 minute" } },
+            },
+            async (req) => ({ reported: await c.useCases.campaignTracker.report(req.params.token) }),
+        );
+
+        // --- Signalement d'abus ------------------------------------------------------------
+
+        app.post(
+            "/:code/report",
+            {
+                schema: {
+                    tags: ["security"],
+                    summary: "Signaler un lien court utilisé pour du phishing ou un logiciel malveillant",
+                    params: CodeParams,
+                    body: AbuseReportBody,
+                },
+                config: { rateLimit: { max: 5, timeWindow: "1 hour" } },
+            },
+            async (req, reply) => {
+                const result = await c.useCases.reportAbuse.execute({
+                    code: req.params.code,
+                    ...req.body,
+                    ipHash: c.ipPrivacy.hash(req.ip),
+                });
+                return reply.code(result.created ? 202 : 200).send({ received: true, id: result.report.id });
+            },
+        );
+
+        app.get("/:code", { schema: { tags: ["links"], summary: "Redirection (point d'entrée public)", params: CodeParams } }, (req, reply) =>
+            redirect(req, reply),
+        );
+
+        app.post(
+            "/:code",
+            {
+                schema: {
+                    hide: true,
+                    params: CodeParams,
+                    body: z.object({ password: z.string().max(128) }),
+                },
+                config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+            },
+            (req, reply) => redirect(req, reply, req.body.password),
+        );
+    };
+}

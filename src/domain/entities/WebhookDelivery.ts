@@ -1,40 +1,38 @@
-// src/domain/entities/WebhookDelivery.ts
-
 export enum DeliveryStatus {
     PENDING = "PENDING",
     DELIVERED = "DELIVERED",
     FAILED = "FAILED",
 }
 
-export type WebhookDeliveryProps = {
+export const WEBHOOK_EVENTS = [
+    "click.created",
+    "link.expired",
+    "link.disabled",
+    "link.blocked",
+    "conversion.created",
+    "webhook.test",
+] as const;
+export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number];
+
+/** Corps envoyé au destinataire : `id` sert aussi d'en-tête `webhook-id`. */
+export type WebhookPayload = {
     id: string;
-    linkId: string;
-    clickId: string;
-    payload: unknown;          // le JSON envoyé dans le webhook
-    status: DeliveryStatus;
-    attempts: number;
-    nextRetryAt?: Date | null;
-    createdAt?: Date;
+    type: WebhookEvent;
+    createdAt: string;
+    data: Record<string, unknown>;
 };
 
-export class WebhookDelivery {
+export type WebhookDelivery = {
     id: string;
     linkId: string;
-    clickId: string;
-    payload: unknown;
+    clickId: string | null;
+    event: WebhookEvent;
+    payload: WebhookPayload;
     status: DeliveryStatus;
     attempts: number;
-    nextRetryAt: Date | null;
+    lastStatusCode: number | null;
+    lastError: string | null;
+    deliveredAt: Date | null;
     createdAt: Date;
-
-    constructor(props: WebhookDeliveryProps) {
-        this.id = props.id;
-        this.linkId = props.linkId;
-        this.clickId = props.clickId;
-        this.payload = props.payload;
-        this.status = props.status;
-        this.attempts = props.attempts;
-        this.nextRetryAt = props.nextRetryAt ?? null;
-        this.createdAt = props.createdAt ?? new Date();
-    }
-}
+    updatedAt: Date;
+};

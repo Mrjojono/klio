@@ -1,143 +1,345 @@
 # Klio
 
-Klio est une API de gestion de liens de redirection avec traçabilité des clics, traitement asynchrone (BullMQ/Redis), webhooks et ancrage d’empreintes de traces sur contrat EVM.
+Liens courts avec **traçage complet des clics** : chaque clic est enregistré (date, pays, ville, navigateur, OS, appareil, provenance, robot ou humain), visible en direct, exportable, et **vérifiable** grâce à des preuves Merkle ancrées sur une blockchain.
 
-## Objectif produit
+## Fonctionnalités
 
-Klio permet de:
-- créer et gérer des liens courts;
-- suivre les clics (IP, user-agent, referer, géolocalisation asynchrone);
-- exposer des statistiques de performance;
-- notifier des systèmes tiers via webhooks;
-- ancrer une empreinte cryptographique d’un snapshot de trace sur blockchain.
+| Domaine | Ce que fait Klio |
+|---|---|
+| Liens | Alias personnalisés, tags, UTM, expiration, limite de clics stricte, mot de passe, création en masse, QR code PNG/SVG |
+| Traçage | Journal détaillé de chaque clic, filtrage des robots (aperçus Slack/WhatsApp/X…), visiteurs uniques sans stocker l'IP, géolocalisation (MaxMind local ou ip-api) |
+| Analytics | Totaux, série temporelle (heure/jour), répartitions par pays, ville, navigateur, OS, appareil, provenance et variante, export CSV |
+| Temps réel | Flux SSE des clics (`/api/events`), tableau de bord web `/dashboard` |
+| Routage | Règles par pays / appareil / OS, tests A/B pondérés, transmission des paramètres de la requête |
+| Aperçus | Carte Open Graph personnalisée (titre, description, image) servie aux robots |
+| Conversions | Paramètre `klio_id` ajouté à la destination, API `POST /api/track/conversion` (leads, ventes, idempotente) |
+| Webhooks | `click.created`, `link.expired`, `link.disabled`, `conversion.created`, `webhook.test` ; signature [Standard Webhooks](https://www.standardwebhooks.com), réessais, historique, renvoi manuel |
+| Preuves | Lots horaires de clics en arbre de Merkle, racine publiée sur `KlioRegistry` (EVM), preuve par clic, détection de falsification en base, page publique `/verify/:code` |
+| Anti-phishing | Analyse de la destination **au moment du clic** (score 0-100 : laisser passer, avertir, bloquer), flux de menaces (OpenPhish, URLhaus, Safe Browsing), détection d'imitation de domaine, âge du domaine (RDAP), résolution des chaînes de redirections |
+| E-mail | Réécriture des liens des e-mails entrants (filtre Postfix), vérificateur `verif@` qui répond avec verdict, destination finale et captures d'écran |
+| Sensibilisation | Campagnes d'exercices de phishing (autorisation et information préalables obligatoires, résultats agrégés par service, aucune collecte d'identifiants) |
+| Auto-protection | Revérification périodique des liens, blocage automatique d'un lien devenu dangereux, signalement d'abus public, alertes pour l'équipe sécurité |
+| Sécurité | Clé admin optionnelle, protection SSRF (webhooks, redirections, captures), blocage des boucles, limitation de débit |
 
-## Stack
+## Architecture
 
-- Runtime: Bun
-- API: Fastify + Zod
-- Base de données: PostgreSQL + Prisma
-- Queue: BullMQ + Redis
-- Smart contracts: Hardhat + Viem
-
-## Prérequis
-
-- Bun
-- Docker (PostgreSQL + Redis)
-- Node.js (utilisé par Hardhat)
-
-## Variables d’environnement
-
-Configurer au minimum:
-
-```bash
-DATABASE_URL=postgresql://...
-REDIS_HOST=127.0.0.1
-REDIS_PORT=6379
-PORT=3000
-PUBLIC_BASE_URL=http://127.0.0.1:3000
-HARDHAT_RPC_URL=http://127.0.0.1:8545
-LINKPULSE_REGISTRY_ADDRESS=0x...
-LINKPULSE_REGISTRY_ADMIN_KEY=0x...
 ```
+src/
+├── config/env.ts            Configuration validée (Zod) au démarrage
+├── domain/                  Entités, règles métier, interfaces (aucune dépendance technique)
+├── application/             Cas d'usage (redirection, création, stats, ancrage…)
+├── infrastructure/          Prisma, BullMQ, Redis, MaxMind, viem, sécurité
+├── interface/http/          Fastify : routes, schémas, erreurs, pages HTML
+├── shared/                  Merkle, empreinte des clics, codes, URL
+├── container.ts             Assemblage des dépendances (seul endroit qui instancie)
+├── server.ts                Point d'entrée API
+└── workers.ts               Point d'entrée des workers
+```
+
+### Parcours d'un clic
+
+```
+GET /:code
+  ├─ lien introuvable / expiré / désactivé → page 404 / 410
+  ├─ mot de passe → formulaire (POST /:code)
+  ├─ robot + aperçu → carte Open Graph (clic tracé, non compté)
+  └─ humain : UPDATE atomique du compteur + INSERT du clic (une transaction)
+       → 302 vers la destination (routage, paramètres, klio_id)
+       → job "click.process" (géoloc, diffusion SSE, webhook)
+
+Toutes les heures : clics enrichis → arbre de Merkle → racine en base → KlioRegistry.anchorRoot()
+Toutes les minutes : expiration des liens + reprise des clics non traités
+```
+
+`maxClicks` est garanti même sous charge : la vérification et l'incrément se font dans une seule requête SQL (testé avec 30 clics simultanés pour une limite de 5).
 
 ## Démarrage rapide
 
-1. Installer les dépendances
-
 ```bash
 bun install
+cp .env-example .env                 # ajuster si besoin
+docker compose up -d                 # Postgres + Redis
+bun run db:deploy                    # migrations
+bun run dev                          # API sur http://127.0.0.1:3000
+bun run dev:workers                  # dans un autre terminal
 ```
 
-2. Lancer l’infra locale
+- Tableau de bord : http://127.0.0.1:3000/dashboard
+- Documentation interactive de l'API (OpenAPI) : http://127.0.0.1:3000/docs
 
 ```bash
-docker compose up -d
+curl -X POST http://127.0.0.1:3000/api/links \
+  -H 'content-type: application/json' \
+  -d '{"targetUrl":"https://example.com","alias":"promo","maxClicks":100,"publicStats":true}'
 ```
 
-3. Générer Prisma et migrer
+Si `ADMIN_API_KEY` est défini, ajoute `-H "Authorization: Bearer $ADMIN_API_KEY"` aux appels `/api`.
+
+## API (résumé)
+
+Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complète est sur `/docs`.
+
+| Méthode | Route | Rôle |
+|---|---|---|
+| `POST` | `/api/links` · `/api/links/bulk` | Créer un ou plusieurs liens |
+| `GET` | `/api/links?status=&tag=&q=&cursor=` | Lister (pagination par curseur) |
+| `GET` `PATCH` `DELETE` | `/api/links/:ref` | Lire, modifier (`null` efface un champ), supprimer |
+| `GET` | `/api/links/:ref/stats?from=&to=&interval=&includeBots=` | Statistiques |
+| `GET` | `/api/links/:ref/clicks` · `/clicks.csv` | Journal des clics, export CSV |
+| `GET` | `/api/events?link=` | Flux SSE en direct |
+| `PUT` `DELETE` | `/api/links/:ref/webhook` | Configurer / retirer le webhook |
+| `POST` | `/api/links/:ref/webhook/test` | Envoyer un événement de test |
+| `GET` | `/api/links/:ref/webhook/deliveries` | Historique des livraisons (`…/:id/redeliver` pour renvoyer) |
+| `POST` | `/api/track/conversion` | Enregistrer une conversion |
+| `GET` `POST` | `/api/anchors` · `/api/anchors/run` | Lots d'ancrage, déclenchement manuel |
+| `GET` | `/api/clicks/:id/proof` | Preuve d'un clic + vérification on-chain |
+| `POST` | `/api/check` | Vérificateur : verdict, score, signaux, chaîne de redirections, capture |
+| `POST` | `/api/check/batch` | Analyse groupée rapide (jusqu'à 50 URL, budget de temps) pour les passerelles mail |
+| `GET` | `/api/audit` · `/api/audit/:id/proof` | Journal d'audit de sécurité, preuve d'intégrité et on-chain |
+| `GET` `POST` | `/api/security/registry` · `/api/security/registry/watch` | Rôles du contrat, surveillance |
+| `GET` | `/api/scans/:id` · `/api/scans/:id/screenshot` | Résultat d'analyse, capture PNG |
+| `POST` | `/api/links/:ref/scan` | Réanalyser un lien maintenant |
+| `POST` | `/api/safe-links` | Convertir des URL en liens protégés `/s/…` |
+| `POST` | `/api/mail/rewrite` · `/api/mail/check` | E-mail brut (`message/rfc822`) : réécrire les liens · vérifier et répondre |
+| `GET` | `/api/security/events` · `/api/security/summary` | Décisions prises au clic, synthèse |
+| `GET` `POST` | `/api/security/feeds` · `/api/security/feeds/sync` | État des flux de menaces, synchronisation |
+| `GET` `POST` | `/api/abuse-reports` · `/api/abuse-reports/:id/resolve` | Signalements, décision (`dismiss` ou `block`) |
+| `POST` `GET` | `/api/campaigns` · `/:id` · `/:id/targets` · `/:id/launch` · `/:id/end` | Campagnes de sensibilisation |
+| `GET` | `/:code` · `/:code/qr` | Redirection, QR code (publics) |
+| `POST` | `/:code/report` | Signaler un lien (public, 5/h par IP) |
+| `GET` | `/s/:jeton` | Lien protégé d'e-mail : vérification au clic puis redirection |
+| `GET` `POST` | `/verify/:code` · `/verify/:code/report.json` · `/verify` | Vérification publique |
+
+## Webhooks
+
+Chaque requête porte `webhook-id`, `webhook-timestamp` et `webhook-signature: v1,<base64>`, où la signature est `HMAC-SHA256(secret, "<id>.<timestamp>.<corps>")`. Un secret `whsec_…` est décodé en base64 ; il est généré par Klio si tu n'en fournis pas, et renvoyé **une seule fois**.
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+function verify(secret: string, headers: Headers, body: string) {
+    const id = headers.get("webhook-id")!, ts = headers.get("webhook-timestamp")!;
+    if (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return false; // anti-rejeu
+    const key = secret.startsWith("whsec_") ? Buffer.from(secret.slice(6), "base64") : Buffer.from(secret);
+    const expected = createHmac("sha256", key).update(`${id}.${ts}.${body}`).digest("base64");
+    return headers.get("webhook-signature")!.split(" ").some((s) =>
+        s.startsWith("v1,") && timingSafeEqual(Buffer.from(s.slice(3)), Buffer.from(expected)));
+}
+```
+
+Les webhooks ne peuvent pas viser le réseau privé (localhost, 10.x, 169.254.169.254…), sauf avec `ALLOW_PRIVATE_WEBHOOK_URLS=true` en développement.
+
+## Conversions
+
+Active `trackConversions` sur le lien : la destination reçoit `?klio_id=<clickId>`. Ton serveur le conserve (cookie, session), puis signale la conversion :
 
 ```bash
-bun run db:generate
-bun run db:migrate
+curl -X POST http://127.0.0.1:3000/api/track/conversion -H 'content-type: application/json' \
+  -d '{"clickId":"<klio_id>","type":"SALE","amount":4990,"currency":"EUR","externalId":"order-42"}'
 ```
 
-4. Lancer l’API
+`externalId` rend l'appel idempotent. Les stats donnent alors leads, ventes, montants et taux de conversion.
+
+## Statistiques vérifiables
+
+Chaque clic est condensé en une empreinte :
+
+```
+keccak256(keccak256(abi.encode(string clickId, string linkCode, uint64 clickedAtMs,
+                               bytes32 ipHash, string countryCode, string destinationUrl, bool isBot)))
+```
+
+Les empreintes d'un lot forment un arbre de Merkle (paires triées, compatible OpenZeppelin), dont la racine est publiée via `KlioRegistry.anchorRoot()`. Ensuite :
+
+- `GET /api/clicks/:id/proof` renvoie la preuve, vérifie qu'elle est valide et que la racine est bien sur la chaîne, et indique si les données du clic ont été **modifiées en base** depuis l'ancrage (`dataIntact`).
+- Un lien avec `publicStats: true` expose `/verify/:code` et `/verify/:code/report.json` : toutes les preuves, téléchargeables et vérifiables par un tiers avec `KlioRegistry.verifyLeaf(root, leaf, proof)` ou `POST /verify`.
+
+Sans registre configuré, les racines sont calculées et stockées en base. Les preuves fonctionnent, mais sans horodatage public.
+
+### Journal d'audit de sécurité ancré
+
+Chaque décision de sécurité est écrite dans un journal append-only (`AuditEntry`) et ancrée **dans le même arbre** que les clics. C'est le cas des analyses, des blocages et avertissements au clic, des contournements, des blocages et déblocages de liens, des signalements d'abus et de leur résolution, du lancement et de la fin des campagnes, et des alertes du contrat. Une fois la racine publiée, personne, même un administrateur de la base, ne peut modifier, antidater ou supprimer une décision sans que la preuve échoue. C'est utile en cas d'incident (« le lien était-il bloqué à 14 h 02 ? ») et pour démontrer l'accord donné à une campagne.
+
+```
+payloadDigest = keccak256(JSON canonique du contenu, clés triées)
+feuille       = keccak256(keccak256(abi.encode(string "klio.audit.v1", string entryId, string kind,
+                                               string subjectId, uint64 occurredAtMs, bytes32 payloadDigest)))
+```
+
+L'étiquette `klio.audit.v1` empêche de confondre une feuille d'audit avec une feuille de clic. **Seule la racine est publiée** : aucune URL, adresse e-mail ou donnée d'employé ne va sur la chaîne (publique et définitive, donc incompatible avec le RGPD). Le journal ne contient ni IP, ni contact, ni détail libre des signalements.
+
+- `GET /api/audit?kind=&subjectId=` : le journal.
+- `GET /api/audit/:id/proof` : la preuve. `payloadIntact` vaut `false` si le contenu a été modifié, `entryIntact` vaut `false` si la date, le type ou le sujet ont changé ; s'ajoute la vérification on-chain.
+
+### Clés et rôles du contrat
+
+Le contrat sépare deux rôles :
+
+| Rôle | Qui | Pouvoirs |
+|---|---|---|
+| `owner` | Un **Safe multisig** (par ex. 2 sur 3), jamais sur le serveur | Ajouter ou révoquer des anchorers, transférer la propriété (en 2 étapes : `transferOwnership` puis `acceptOwnership`) |
+| `anchorer` | Le serveur Klio : `KLIO_ANCHOR_KEY`, ou mieux un signataire distant (`KLIO_ANCHOR_SIGNER_URL` + `KLIO_ANCHOR_ADDRESS` : Web3Signer adossé à AWS KMS, Azure Key Vault, HashiCorp Vault ou un HSM) | Seulement **ajouter** des racines |
+
+Une clé d'ancrage volée ne peut donc ni effacer ni modifier l'historique. Elle peut seulement publier de fausses racines, que la surveillance détecte. `RootAnchored` indique l'adresse émettrice et `anchoredBy(root)` la conserve.
 
 ```bash
-bun run dev
+# Déploiement : la clé --key paie seulement le déploiement
+KLIO_REGISTRY_OWNER=0x<Safe> KLIO_ANCHOR_ADDRESS=0x<serveur> ./hh.sh deploy --key 0x<clé jetable> --chain base
+
+./hh.sh admin status                       # owner (multisig ?), anchorers autorisés
+./hh.sh admin rotate 0x<nouvelle> 0x<ancienne>  # rotation : autorise la nouvelle PUIS révoque l'ancienne
+./hh.sh admin revoke 0x<clé compromise>    # urgence
+./hh.sh admin transfer-ownership 0x<Safe>  # puis accept-ownership depuis le Safe
 ```
 
-5. Lancer les workers (dans un autre terminal)
+Sans `--send`, ces commandes affichent un lot au format **Safe Transaction Builder**. On l'importe dans app.safe.global (Transaction Builder → Load), puis le quorum le signe. `--send` (avec `KLIO_OWNER_KEY`) ne sert qu'en développement, quand l'owner est une clé simple.
+
+Rotation de la clé du serveur :
+1. créer la nouvelle clé (ou le nouveau compte KMS) et l'alimenter en gas ;
+2. faire signer par le Safe `admin rotate <nouvelle> <ancienne>` ;
+3. remplacer la clé dans la configuration et redémarrer les workers.
+
+Les racines déjà ancrées restent valides.
+
+### Surveillance du contrat
+
+Toutes les `REGISTRY_WATCH_MINUTES` (5 par défaut), les workers lisent les événements du contrat depuis `KLIO_REGISTRY_FROM_BLOCK`. Un curseur gardé dans Redis évite de relire les mêmes blocs. Les alertes passent par le webhook sécurité et sont inscrites au journal d'audit :
+
+| Alerte | Cause | Réaction |
+|---|---|---|
+| `registry.foreign_anchorer` | Racine publiée par une adresse qui n'est ni Klio, ni une instance de `KLIO_TRUSTED_ANCHORERS` | Le multisig révoque l'adresse (`admin revoke`), puis on cherche comment elle a été autorisée |
+| `registry.unknown_root` | La clé de Klio a publié une racine absente de sa base | Clé compromise : rotation immédiate |
+| `registry.roles_changed` | `AnchorerUpdated`, `OwnershipTransferStarted` ou `OwnershipTransferred` | Vérifier que le changement était prévu |
+| `registry.anchorer_revoked` | La clé de ce serveur n'est plus autorisée (alerte unique) | Les ancrages échouent : terminer la rotation |
+
+`GET /api/security/registry` donne l'owner, l'owner en attente, l'état de la clé du serveur, `ownerIsHotKey` (vrai si l'owner est la clé du serveur, à corriger en production) et le dernier bloc surveillé. `POST /api/security/registry/watch` lance une vérification immédiate.
+
+### Déployer le contrat
 
 ```bash
-bun run dev:workers
+./hh.sh test                                   # tests Solidity + compatibilité TS/contrat
+./hh.sh node                                   # nœud local (autre terminal)
+./hh.sh all --key 0x<clé>                      # compile + déploie sur ANCHOR_CHAIN
+./hh.sh deploy --key 0x<clé> --chain baseSepolia --rpc-url https://sepolia.base.org
 ```
 
-## Commandes utiles
+Reporte ensuite l'adresse dans `KLIO_REGISTRY_ADDRESS` et le bloc dans `KLIO_REGISTRY_FROM_BLOCK`, puis configure le signataire du serveur (voir ci-dessous). Le compte d'ancrage a besoin d'un peu de gas : sur un L2 (Base, Optimism, Arbitrum), un lot horaire coûte quelques centimes. `KLIO_REGISTRY_ADMIN_KEY` est encore accepté comme ancien nom de `KLIO_ANCHOR_KEY`.
+
+## Protection anti-phishing
+
+### Au moment du clic
+
+Un lien sain à l'envoi peut devenir malveillant deux heures plus tard. Chaque clic humain sur un lien court ou un lien protégé `/s/…` déclenche donc une analyse de la destination. Le verdict est mis en cache (`SCAN_CACHE_TTL_MINUTES`), et une analyse non encore faite est bornée à `CLICK_SCAN_TIMEOUT_MS`.
+
+| Verdict | Score | Effet |
+|---|---|---|
+| `ALLOW` | < `RISK_WARN_SCORE` (30) | Redirection normale |
+| `WARN` | ≥ 30 | Page d'avertissement ; « Continuer quand même » (jeton signé, 15 min) compte le clic et lève une alerte `threat.bypassed` |
+| `BLOCK` | ≥ `RISK_BLOCK_SCORE` (70), ou preuve directe | Page de blocage (403). Le lien court passe en `BLOCKED`, avec un webhook `link.blocked` et une alerte |
+
+Signaux utilisés pour le score :
+
+| Source | Signaux |
+|---|---|
+| Flux de menaces | OpenPhish (texte, synchronisé toutes les 30 min), URLhaus (clé gratuite), Google Safe Browsing, liste noire locale : **blocage direct** |
+| Imitation de domaine | Homographes (`entrepr1se.fr`, cyrillique `еntreprise.fr`), mélange d'alphabets, fautes de frappe (distance de Damerau-Levenshtein), extension changée (`entreprise.com`), marque en sous-domaine (`entreprise.fr.connexion.com`) ou dans le nom |
+| Âge du domaine | RDAP : créé il y a moins de 7 jours (+45), moins de 30 jours (+25) |
+| Redirections | Chaîne longue, raccourcisseur imbriqué, site externe qui renvoie vers le réseau interne |
+| URL | `identifiants@` avant le domaine, adresse IP, port inhabituel, http |
+
+Par défaut (`RESOLVE_REDIRECTS=shorteners`), Klio ne suit les redirections à l'avance que pour les raccourcisseurs connus. Suivre n'importe quelle URL consommerait les liens à usage unique (connexion magique, confirmation d'inscription) avant l'employé. Le vérificateur, lui, suit toujours la chaîne, puisqu'on lui demande explicitement d'analyser un lien.
+
+### Réécriture des liens dans les e-mails (Postfix)
+
+`scripts/klio-mail.ts filter` est un filtre de contenu Postfix (« simple content filter » de FILTER_README). Il remplace chaque lien externe par `https://klio…/s/<jeton>`. Le jeton contient l'URL signée : rien n'est stocké à la réécriture, et tout se décide au clic. Les liens des domaines de `PROTECTED_DOMAINS` et `REWRITE_SKIP_DOMAINS` ne sont pas réécrits. Les pièces jointes ne sont pas modifiées.
+
+```
+# /etc/postfix/master.cf
+smtp      inet  n  -  n  -  -  smtpd
+  -o content_filter=klio:dummy
+klio      unix  -  n  n  -  10  pipe
+  flags=Rq user=klio null_sender=
+  argv=/usr/local/bin/bun /opt/klio/scripts/klio-mail.ts filter -f ${sender} -- ${recipient}
+```
+
+Variables du script : `KLIO_URL`, `KLIO_API_KEY` (= `ADMIN_API_KEY`), `KLIO_ON_ERROR=deliver|tempfail`. Avec `deliver` (défaut), si Klio est en panne, le message part sans réécriture. Avec `tempfail`, Postfix le garde et réessaie. Le filtre doit passer **après** la vérification SPF/DKIM/DMARC, puisque modifier le corps invalide la signature DKIM d'origine. Pour Microsoft 365 ou Google Workspace, ce même Postfix peut servir de passerelle entrante (connecteur vers un « smart host »). Un module natif Gmail ou Outlook n'est pas fourni.
+
+### Module rspamd
+
+Pour les serveurs qui utilisent déjà rspamd, `integrations/rspamd/klio.lua` analyse les liens de chaque message entrant. Il les envoie en un seul appel à `POST /api/check/batch`, qui suit les redirections seulement pour les raccourcisseurs et utilise le cache de verdicts.
+
+| Symbole | Score par défaut | Signification |
+|---|---|---|
+| `KLIO_URL_BLOCK` | 12 | Au moins un lien bloqué (flux de menaces, liste noire, imitation critique). Option `action_on_block` : `reject`, `add header` (quarantaine), `rewrite subject`… |
+| `KLIO_URL_WARN` | 4 | Au moins un lien suspect |
+| `KLIO_FAIL` | 0 | Klio injoignable : le message passe normalement |
+| `KLIO_REWRITTEN` | 0 | Avec `rewrite = true`, liens remplacés par des liens protégés `/s/…`. La réécriture est faite par `/api/mail/rewrite`, puis rspamd remplace le corps (proxy ou milter) |
 
 ```bash
-# Tests
-bun test
-bun test --watch
-
-# Type-check
-bunx tsc --noEmit
-
-# Prisma Studio
-bun run db:studio
+cp integrations/rspamd/klio.lua /etc/rspamd/lua.local.d/klio.lua
+cat integrations/rspamd/klio.conf.example >> /etc/rspamd/rspamd.conf.local   # url, api_key, skip_domains…
+rspamadm configtest && systemctl reload rspamd
 ```
 
-## Contrat et déploiement (Bun + Hardhat)
+Les messages des utilisateurs authentifiés (sortants) ne sont pas analysés, sauf avec `check_outbound = true`. Comme le filtre Postfix, la réécriture doit passer après la vérification DKIM.
 
-Le script CLI `hh.sh` simplifie le workflow:
+### Vérificateur `verif@`
+
+L'employé transfère un e-mail suspect à `verif@entreprise.fr`. Klio en extrait les liens (liens protégés `/s/` décodés, messages transférés compris) et suit chaque chaîne de redirections. Il calcule ensuite le score, prend une capture d'écran via Gotenberg, un Chromium isolé dans son conteneur, puis répond à l'expéditeur.
+
+```
+# /etc/aliases
+verif: "|/usr/local/bin/bun /opt/klio/scripts/klio-mail.ts check"
+```
+
+Klio ne répond qu'aux domaines de `CHECK_MAIL_ALLOWED_DOMAINS` (par défaut `PROTECTED_DOMAINS`), jamais aux réponses automatiques ni à lui-même. Les captures nécessitent `docker compose --profile screenshots up -d gotenberg` et `SCREENSHOT_URL=http://127.0.0.1:3001`. L'API `POST /api/check` donne le même résultat sans passer par l'e-mail.
+
+### Campagnes de sensibilisation
+
+Ce sont des exercices de phishing simulé. Le lien de chaque destinataire (`/p/<jeton>`) mène à une page de formation, ou à `trainingUrl`. **Aucun identifiant n'est jamais demandé ni collecté.** Garde-fous :
+
+- `authorizedBy` (qui a autorisé l'exercice) et `employeesInformedAt` (date d'information des employés, dans les 12 derniers mois) sont obligatoires. En France, un tel dispositif doit être annoncé et proportionné, et le CSE consulté.
+- Les résultats sont `anonymized` par défaut : l'API ne donne que des taux par service, jamais de résultat nominatif.
+- Les e-mails portent l'en-tête `X-Klio-Simulation` pour que le serveur mail les laisse passer. Les ouvertures et clics des robots (passerelles qui pré-ouvrent les liens) sont ignorés.
+- Transférer l'e-mail d'exercice à `verif@` compte comme un **signalement**, c'est-à-dire le bon réflexe, et la réponse le confirme.
 
 ```bash
-./hh.sh compile
-./hh.sh node
-./hh.sh deploy --key <PRIVATE_KEY> [--rpc-url <RPC_URL>]
-./hh.sh op-tx
-./hh.sh all --key <PRIVATE_KEY> [--rpc-url <RPC_URL>]
+curl -X POST $KLIO/api/campaigns -H "authorization: Bearer $KEY" -H 'content-type: application/json' -d '{
+  "name": "Colis T1", "subject": "Votre colis est en attente", "fromName": "Service livraison",
+  "fromEmail": "livraison@exercice.entreprise.fr",
+  "html": "<p>Bonjour {{firstName}}, <a href=\"{{link}}\">suivre le colis</a></p>{{trackingPixel}}",
+  "authorizedBy": "Direction / RSSI", "employeesInformedAt": "2026-11-01T00:00:00Z" }'
+# puis POST /api/campaigns/:id/targets {"targets":[{"email":…,"firstName":…,"department":…}]}
+# puis POST /api/campaigns/:id/launch   (envoi limité à MAIL_RATE_PER_MINUTE)
 ```
 
-Équivalent via scripts Bun:
+### Protéger Klio lui-même
+
+Un raccourcisseur finit toujours par servir à masquer du phishing. Klio se protège de quatre façons :
+- Il analyse chaque destination à la création : une destination bloquée est refusée avec l'erreur `UNSAFE_URL`.
+- Il revérifie les liens actifs toutes les `LINK_RESCAN_HOURS`.
+- Il bloque au clic un lien devenu dangereux.
+- Il accepte les signalements publics (`POST /:code/report`, un par visiteur). Chaque signalement relance une analyse, et au-delà de `ABUSE_REPORT_THRESHOLD` signalants le lien est bloqué en attendant une revue.
+
+Un lien bloqué se débloque avec `PATCH /api/links/:ref {"status":"ACTIVE"}`. Si sa destination est toujours listée, le prochain clic le rebloque.
+
+Alertes pour l'équipe sécurité : `SECURITY_WEBHOOK_URL` reçoit `threat.blocked`, `threat.bypassed`, `link.blocked`, `abuse.reported` et `campaign.reported`, signés comme les webhooks (Standard Webhooks, secret `whsec_…`).
+
+## Tests
 
 ```bash
-bun run hh:compile
-bun run hh:node
-LINKPULSE_REGISTRY_ADMIN_KEY=0x... bun run hh:deploy
+bun test                     # unitaires (et intégration si TEST_DATABASE_URL est défini)
+TEST_DATABASE_URL=postgresql://klio:klio@127.0.0.1:5432/klio_test bun test   # base dédiée, vidée à chaque exécution
+bun run test:contracts       # contrat (Hardhat)
+bun run typecheck
 ```
 
-## Endpoints principaux
+## En production
 
-### Liens
-
-- `POST /links` créer un lien
-- `GET /links` lister les liens
-- `GET /links/:code` récupérer un lien par code
-- `PATCH /links/:id` modifier un lien
-- `PATCH /links/:id/status` changer le statut
-- `DELETE /links/:id` supprimer un lien
-- `GET /:code` redirection + enregistrement du clic
-- `GET /links/:code/qr` QR code du lien
-- `POST /links/:code/anchor` ancrer le snapshot de trace sur contrat
-- `GET /links/:id/stats?webhookLimit=10` stats complètes (clics + webhooks)
-
-### Webhooks
-
-- `PUT /links/:id/webhook` configurer webhook URL + secret
-- `DELETE /links/:id/webhook` désactiver webhook
-- `GET /links/:id/webhooks/deliveries?limit=20` consulter les livraisons
-
-### Tasks
-
-- `POST /tasks`
-- `GET /tasks`
-- `GET /tasks/:id`
-- `DELETE /tasks/:id`
-
-## Notes opérationnelles
-
-- Le suivi clic est persistant: chaque hit de `GET /:code` crée un `ClickEvent`.
-- Le geoloc/webhook/SSE est traité asynchronement par workers.
-- Le job d’expiration tourne de façon répétée.
-- L’ancrage fonctionne sans clic, mais il est recommandé d’avoir au moins un clic pour produire un snapshot métier pertinent.
+- Définis `IP_HASH_SECRET`, `ADMIN_API_KEY` et `TRUST_PROXY` (derrière un proxy, sinon toutes les IP seront celles du proxy).
+- Préfère `GEO_PROVIDER=maxmind` : ip-api.com est limité à 45 requêtes/min, interdit en usage commercial, et reçoit les IP de tes visiteurs. MaxMind permet aussi le routage par pays dès la redirection.
+- `IP_STORAGE=anonymized` (défaut) suffit pour la géolocalisation et les visiteurs uniques, et limite les données personnelles (RGPD).
+- Renseigne `PROTECTED_DOMAINS` (tous les domaines de l'organisation) et, si possible, `URLHAUS_AUTH_KEY` et `SAFE_BROWSING_API_KEY`. Les workers synchronisent les flux de menaces : sans worker, l'analyse n'utilise que les heuristiques.
+- `SCAN_FAIL_MODE=warn` avertit quand une source ne répond pas à temps. C'est plus prudent, mais plus bruyant.
+- L'owner du contrat est un Safe multisig, et le serveur n'a que le rôle d'ancrage, idéalement via un KMS. Configure `SECURITY_WEBHOOK_URL` pour recevoir les alertes de surveillance du contrat.
+- Lance l'API et les workers comme deux processus séparés. Les workers peuvent être répliqués : l'ancrage tourne avec une concurrence de 1.

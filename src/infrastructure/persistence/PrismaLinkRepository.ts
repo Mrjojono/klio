@@ -1,0 +1,113 @@
+import { Prisma, type PrismaClient } from "@prisma/client";
+import type { Link, LinkStatus } from "../../domain/entities/Link";
+import { ConflictError } from "../../domain/errors";
+import type { ILinkRepository, LinkListQuery, Page } from "../../domain/repositories";
+import { linkData, paginate, toLink } from "./mappers";
+
+export class PrismaLinkRepository implements ILinkRepository {
+    constructor(private readonly prisma: PrismaClient) {}
+
+    async create(link: Link): Promise<Link> {
+        try {
+            const row = await this.prisma.link.create({
+                data: {
+                    id: link.id,
+                    code: link.code,
+                    createdAt: link.createdAt,
+                    riskScore: link.riskScore,
+                    lastScanAt: link.lastScanAt,
+                    ...linkData(link),
+                },
+            });
+            return toLink(row);
+        } catch (err) {
+            if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+                throw new ConflictError("CODE_TAKEN", `Code "${link.code}" already exists`);
+            }
+            throw err;
+        }
+    }
+
+    async findById(id: string): Promise<Link | null> {
+        const row = await this.prisma.link.findUnique({ where: { id } });
+        return row ? toLink(row) : null;
+    }
+
+    async findByCode(code: string): Promise<Link | null> {
+        const row = await this.prisma.link.findUnique({ where: { code } });
+        return row ? toLink(row) : null;
+    }
+
+    async update(link: Link): Promise<Link> {
+        const data = linkData(link);
+        const row = await this.prisma.link.update({
+            where: { id: link.id },
+            // `routing: null` doit effacer la colonne JSON.
+            data: { ...data, routing: link.routing === null ? Prisma.DbNull : data.routing },
+        });
+        return toLink(row);
+    }
+
+    async delete(id: string): Promise<void> {
+        await this.prisma.link.delete({ where: { id } });
+    }
+
+    async list(query: LinkListQuery): Promise<Page<Link>> {
+        const where: Prisma.LinkWhereInput = {
+            status: query.status,
+            tags: query.tag ? { has: query.tag } : undefined,
+            OR: query.search
+                ? [
+                      { code: { contains: query.search, mode: "insensitive" } },
+                      { targetUrl: { contains: query.search, mode: "insensitive" } },
+                      { title: { contains: query.search, mode: "insensitive" } },
+                  ]
+                : undefined,
+        };
+        const rows = await this.prisma.link.findMany({
+            where,
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: query.limit + 1,
+            ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
+        });
+        const page = paginate(rows, query.limit);
+        return { items: page.items.map(toLink), nextCursor: page.nextCursor };
+    }
+
+    async transitionStatus(id: string, from: LinkStatus, to: LinkStatus): Promise<boolean> {
+        const { count } = await this.prisma.link.updateMany({
+            where: { id, status: from },
+            data: { status: to },
+        });
+        return count === 1;
+    }
+
+    async block(id: string, reason: string, at: Date): Promise<boolean> {
+        const { count } = await this.prisma.link.updateMany({
+            where: { id, status: "ACTIVE" },
+            data: { status: "BLOCKED", blockedReason: reason, blockedAt: at },
+        });
+        return count === 1;
+    }
+
+    async markScanned(id: string, riskScore: number, at: Date): Promise<void> {
+        await this.prisma.link.updateMany({ where: { id }, data: { riskScore, lastScanAt: at } });
+    }
+
+    async findDueForRescan(before: Date, limit: number): Promise<Link[]> {
+        const rows = await this.prisma.link.findMany({
+            where: { status: "ACTIVE", OR: [{ lastScanAt: null }, { lastScanAt: { lt: before } }] },
+            orderBy: { lastScanAt: { sort: "asc", nulls: "first" } },
+            take: limit,
+        });
+        return rows.map(toLink);
+    }
+
+    async findExpiredActive(now: Date, limit: number): Promise<Link[]> {
+        const rows = await this.prisma.link.findMany({
+            where: { status: "ACTIVE", expiresAt: { lte: now } },
+            take: limit,
+        });
+        return rows.map(toLink);
+    }
+}

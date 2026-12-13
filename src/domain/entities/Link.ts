@@ -1,58 +1,138 @@
-enum LinkState {
+import type { UnavailableReason } from "../errors";
+import type { RoutingConfig } from "../routing";
+
+export enum LinkStatus {
     ACTIVE = "ACTIVE",
     EXPIRED = "EXPIRED",
     DISABLED = "DISABLED",
+    /** Bloqué pour raison de sécurité. */
+    BLOCKED = "BLOCKED",
 }
-type LinkProps = {
+
+export type LinkProps = {
     id: string;
     code: string;
     targetUrl: string;
-    expiresAt?: Date | null;
+    title: string | null;
+    description: string | null;
+    imageUrl: string | null;
+    tags: string[];
+    passwordHash: string | null;
+    routing: RoutingConfig | null;
+    trackConversions: boolean;
+    publicStats: boolean;
+    expiresAt: Date | null;
     maxClicks: number | null;
-    webhookUrl?: string | null;
-    webhookSecret?: string | null;
-    status: LinkState;
-    createdAt?: Date;
+    clickCount: number;
+    status: LinkStatus;
+    webhookUrl: string | null;
+    webhookSecret: string | null;
+    blockedReason: string | null;
+    blockedAt: Date | null;
+    lastScanAt: Date | null;
+    riskScore: number | null;
+    createdAt: Date;
+    updatedAt: Date;
 };
 
-class Link {
-    id: string;
-    code: string;
-    targetUrl: string;
-    expiresAt?: Date | null;
-    maxClicks: number | null;
-    WebhookUrl?: string | null;
-    WebhookSecret?: string | null;
-    status: LinkState;
-    createdAt: Date;
+/** Champs modifiables après création (le code et le compteur ne le sont pas). */
+export type LinkPatch = Partial<
+    Omit<LinkProps, "id" | "code" | "clickCount" | "lastScanAt" | "riskScore" | "createdAt" | "updatedAt">
+>;
+
+export class Link {
+    readonly id: string;
+    readonly code: string;
+    readonly targetUrl: string;
+    readonly title: string | null;
+    readonly description: string | null;
+    readonly imageUrl: string | null;
+    readonly tags: string[];
+    readonly passwordHash: string | null;
+    readonly routing: RoutingConfig | null;
+    readonly trackConversions: boolean;
+    readonly publicStats: boolean;
+    readonly expiresAt: Date | null;
+    readonly maxClicks: number | null;
+    readonly clickCount: number;
+    readonly status: LinkStatus;
+    readonly webhookUrl: string | null;
+    readonly webhookSecret: string | null;
+    readonly blockedReason: string | null;
+    readonly blockedAt: Date | null;
+    readonly lastScanAt: Date | null;
+    readonly riskScore: number | null;
+    readonly createdAt: Date;
+    readonly updatedAt: Date;
 
     constructor(props: LinkProps) {
         this.id = props.id;
         this.code = props.code;
         this.targetUrl = props.targetUrl;
-        this.expiresAt = props.expiresAt ;
+        this.title = props.title;
+        this.description = props.description;
+        this.imageUrl = props.imageUrl;
+        this.tags = props.tags;
+        this.passwordHash = props.passwordHash;
+        this.routing = props.routing;
+        this.trackConversions = props.trackConversions;
+        this.publicStats = props.publicStats;
+        this.expiresAt = props.expiresAt;
         this.maxClicks = props.maxClicks;
-        this.WebhookUrl = props.webhookUrl;
-        this.WebhookSecret = props.webhookSecret;
+        this.clickCount = props.clickCount;
         this.status = props.status;
-        this.createdAt = props.createdAt ? new Date(props.createdAt) : new Date();
+        this.webhookUrl = props.webhookUrl;
+        this.webhookSecret = props.webhookSecret;
+        this.blockedReason = props.blockedReason;
+        this.blockedAt = props.blockedAt;
+        this.lastScanAt = props.lastScanAt;
+        this.riskScore = props.riskScore;
+        this.createdAt = props.createdAt;
+        this.updatedAt = props.updatedAt;
     }
 
-    cloneWith(partial: Partial<LinkProps>): Link {
-        return new Link({
-            id: this.id,
-            code: this.code,
-            targetUrl: partial.targetUrl ?? this.targetUrl,
-            expiresAt: partial.expiresAt ?? this.expiresAt,
-            maxClicks: partial.maxClicks ?? this.maxClicks,
-            webhookUrl: partial.webhookUrl ?? this.WebhookUrl,
-            webhookSecret: partial.webhookSecret ?? this.WebhookSecret,
-            status: partial.status ?? this.status,
-            createdAt: this.createdAt,
-            // + autres champs si tu en ajoutes
-        });
+    toProps(): LinkProps {
+        return { ...this };
+    }
+
+    /**
+     * Applique un patch. Une clé absente (ou `undefined`) garde la valeur actuelle,
+     * une clé à `null` efface la valeur.
+     */
+    with(patch: LinkPatch): Link {
+        const defined = Object.fromEntries(
+            Object.entries(patch).filter(([, v]) => v !== undefined),
+        ) as LinkPatch;
+        return new Link({ ...this.toProps(), ...defined });
+    }
+
+    get hasWebhook(): boolean {
+        return Boolean(this.webhookUrl && this.webhookSecret);
+    }
+
+    get hasPreview(): boolean {
+        return Boolean(this.title || this.description || this.imageUrl);
+    }
+
+    get clicksRemaining(): number | null {
+        return this.maxClicks == null ? null : Math.max(this.maxClicks - this.clickCount, 0);
+    }
+
+    isExpiredAt(now: Date): boolean {
+        return this.expiresAt != null && this.expiresAt <= now;
+    }
+
+    /** Raison pour laquelle le lien ne redirige pas, ou null s'il est utilisable. */
+    unavailableReason(now: Date): UnavailableReason | null {
+        if (this.status === LinkStatus.BLOCKED) return "blocked";
+        if (this.status === LinkStatus.EXPIRED) return "expired";
+        if (this.status === LinkStatus.DISABLED) {
+            return this.maxClicks != null && this.clickCount >= this.maxClicks
+                ? "max_clicks"
+                : "disabled";
+        }
+        if (this.isExpiredAt(now)) return "expired";
+        if (this.maxClicks != null && this.clickCount >= this.maxClicks) return "max_clicks";
+        return null;
     }
 }
-
-export {Link, LinkState};
-export type { LinkProps };

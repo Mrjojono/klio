@@ -1,0 +1,28 @@
+export const AUDIT_KINDS = [
+    "scan.completed",
+    "security.decision",
+    "link.blocked",
+    "link.unblocked",
+    "abuse.reported",
+    "abuse.resolved",
+    "campaign.launched",
+    "campaign.ended",
+    "registry.alert",
+] as const;
+export type AuditKind = (typeof AUDIT_KINDS)[number];
+
+export type AuditSubjectType = "scan" | "security_event" | "link" | "abuse_report" | "campaign" | "registry";
+
+export type AuditEntry = {
+    id: string;
+    kind: AuditKind;
+    subjectType: AuditSubjectType;
+    subjectId: string;
+    occurredAt: Date;
+    payload: Record<string, unknown>;
+    payloadDigest: string;
+    anchorId: string | null;
+    leafIndex: number | null;
+    leafHash: string | null;
+    createdAt: Date;
+};

@@ -1,68 +1,51 @@
-import { createPublicClient, createWalletClient, http } from "viem";
-import { hardhat } from "viem/chains";
-import { privateKeyToAccount } from "viem/accounts";
+import "dotenv/config";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { createPublicClient, createWalletClient, getAddress, http, type Address, type Hex } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
+import * as chains from "viem/chains";
+import { ANCHOR_CHAINS } from "../src/config/env";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+/**
+ * Déploie KlioRegistry.
+ *   KLIO_DEPLOYER_KEY     clé qui paie le déploiement (jetable ; défaut : KLIO_REGISTRY_ADMIN_KEY)
+ *   KLIO_REGISTRY_OWNER   owner : adresse du Safe multisig (défaut : le déployeur, à éviter en production)
+ *   KLIO_ANCHOR_ADDRESS   anchorer : adresse du serveur (défaut : adresse de KLIO_ANCHOR_KEY, sinon le déployeur)
+ */
+const artifactPath = path.join(import.meta.dir, "..", "artifacts", "contracts", "KlioRegistry.sol", "KlioRegistry.json");
+if (!fs.existsSync(artifactPath)) {
+    throw new Error(`Artifact introuvable (${artifactPath}). Lance d'abord ./hh.sh compile.`);
+}
+const artifact = JSON.parse(fs.readFileSync(artifactPath, "utf8")) as { abi: readonly unknown[]; bytecode: Hex };
 
-async function main() {
-    const artifactPath = path.join(
-        __dirname,
-        "..",
-        "artifacts",
-        "contracts",
-        "KlioRegistry.sol",
-        "KlioRegistry.json",
-    );
+const chainName = (process.env.ANCHOR_CHAIN ?? "hardhat") as (typeof ANCHOR_CHAINS)[number];
+if (!ANCHOR_CHAINS.includes(chainName)) throw new Error(`ANCHOR_CHAIN inconnu : ${chainName}`);
+const chain = chains[chainName];
 
-    if (!fs.existsSync(artifactPath)) {
-        throw new Error(`Artifact not found at ${artifactPath}. Run hardhat compile first.`);
-    }
+const deployerKey = (process.env.KLIO_DEPLOYER_KEY ?? process.env.KLIO_REGISTRY_ADMIN_KEY) as Hex | undefined;
+if (!deployerKey) throw new Error("KLIO_DEPLOYER_KEY (ou --key) est requis");
+const deployer = privateKeyToAccount(deployerKey);
 
-    const artifactRaw = fs.readFileSync(artifactPath, "utf8");
-    const artifact = JSON.parse(artifactRaw) as {
-        abi: readonly unknown[];
-        bytecode: string;
-    };
+const owner: Address = process.env.KLIO_REGISTRY_OWNER ? getAddress(process.env.KLIO_REGISTRY_OWNER) : deployer.address;
+const anchorer: Address = process.env.KLIO_ANCHOR_ADDRESS
+    ? getAddress(process.env.KLIO_ANCHOR_ADDRESS)
+    : process.env.KLIO_ANCHOR_KEY
+      ? privateKeyToAccount(process.env.KLIO_ANCHOR_KEY as Hex).address
+      : deployer.address;
 
-    const rpcUrl = process.env.HARDHAT_RPC_URL ?? "http://127.0.0.1:8545";
-    const privateKey = process.env.LINKPULSE_REGISTRY_ADMIN_KEY as `0x${string}`;
+const transport = http(process.env.ANCHOR_RPC_URL);
+const wallet = createWalletClient({ chain, transport, account: deployer });
+const publicClient = createPublicClient({ chain, transport });
 
-    if (!privateKey) {
-        throw new Error("LINKPULSE_REGISTRY_ADMIN_KEY env var is required");
-    }
-
-    const account = privateKeyToAccount(privateKey);
-
-    const walletClient = createWalletClient({
-        chain: hardhat,
-        transport: http(rpcUrl),
-        account,
-    });
-
-    const publicClient = createPublicClient({
-        chain: hardhat,
-        transport: http(rpcUrl),
-    });
-
-    console.log("Deploying KlioRegistry with account:", account.address);
-
-    const txHash = await walletClient.deployContract({
-        abi: artifact.abi,
-        bytecode: artifact.bytecode as `0x${string}`,
-        args: [],
-    });
-
-    console.log("Deployment tx hash:", txHash);
-
-    const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
-    console.log("Contract deployed at:", receipt.contractAddress);
+console.log(`Déploiement de KlioRegistry sur ${chain.name} (${chain.id})`);
+console.log(`  déployeur : ${deployer.address}\n  owner     : ${owner}\n  anchorer  : ${anchorer}`);
+if (owner === anchorer) {
+    console.warn("\n⚠ owner = anchorer : la clé du serveur peut aussi administrer le contrat.");
+    console.warn("  En production, KLIO_REGISTRY_OWNER doit être un Safe multisig.\n");
 }
 
-main().catch((err) => {
-    console.error(err);
-    process.exitCode = 1;
-});
+const hash = await wallet.deployContract({ abi: artifact.abi, bytecode: artifact.bytecode, args: [owner, anchorer] });
+const receipt = await publicClient.waitForTransactionReceipt({ hash });
+console.log(`Transaction : ${hash}`);
+console.log(`Contrat déployé : ${receipt.contractAddress} (bloc ${receipt.blockNumber})`);
+console.log(`\nAjoute dans .env :\nKLIO_REGISTRY_ADDRESS=${receipt.contractAddress}\nKLIO_REGISTRY_FROM_BLOCK=${receipt.blockNumber}`);

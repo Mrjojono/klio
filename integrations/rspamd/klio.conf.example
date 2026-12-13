@@ -1,0 +1,17 @@
+# À ajouter dans /etc/rspamd/rspamd.conf.local
+klio {
+  url = "https://klio.entreprise.fr";
+  # Clé ADMIN_API_KEY de Klio (ou une variable d'environnement via la directive .include de rspamd).
+  api_key = "change-me";
+  timeout = 6.0;
+  scan_budget_ms = 4000;
+  max_urls = 30;
+  # Vos domaines et celui de Klio ne sont pas analysés.
+  skip_domains = ["entreprise.fr", "klio.entreprise.fr"];
+  # null (score seul), "reject", "add header", "rewrite subject", "soft reject"
+  action_on_block = "add header";
+  # Remplace les liens par des liens protégés vérifiés au clic (proxy/milter requis).
+  rewrite = false;
+  score_block = 12.0;
+  score_warn = 4.0;
+}

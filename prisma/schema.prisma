@@ -8,74 +8,343 @@ datasource db {
 }
 
 model Link {
-  id            String            @id @default(uuid())
-  code          String            @unique
-  targetUrl     String
-  userId        String?
-  expiresAt     DateTime?
-  maxClicks     Int?              @default(10)
-  webhookUrl    String?
-  webhookSecret String?
-  status        LinkStatus        @default(ACTIVE)
-  createdAt     DateTime          @default(now())
-  clicks        ClickEvent[]
-  webhooks      WebhookDelivery[]
+  id               String     @id @default(uuid())
+  code             String     @unique
+  targetUrl        String
+  title            String?
+  description      String?
+  imageUrl         String?
+  tags             String[]   @default([])
+  passwordHash     String?
+  /// Règles de routage (pays / appareil / OS) et variantes A/B, validées côté application.
+  routing          Json?
+  trackConversions Boolean    @default(false)
+  /// Autorise la page publique /verify/:code (stats vérifiables).
+  publicStats      Boolean    @default(false)
+  expiresAt        DateTime?
+  maxClicks        Int?
+  /// Compteur de clics humains, incrémenté atomiquement à la redirection.
+  clickCount       Int        @default(0)
+  status           LinkStatus @default(ACTIVE)
+  webhookUrl       String?
+  webhookSecret    String?
+  /// Raison du blocage de sécurité (statut BLOCKED).
+  blockedReason    String?
+  blockedAt        DateTime?
+  /// Dernière analyse de la destination (revérification périodique).
+  lastScanAt       DateTime?
+  riskScore        Int?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @default(now()) @updatedAt
+
+  clicks         ClickEvent[]
+  webhooks       WebhookDelivery[]
+  conversions    Conversion[]
+  abuseReports   AbuseReport[]
+  securityEvents SecurityEvent[]
+
+  @@index([status, expiresAt])
+  @@index([createdAt])
+  @@index([status, lastScanAt])
 }
 
 model ClickEvent {
-  id        String            @id @default(uuid())
-  linkId    String
-  ip        String
-  country   String?
-  city      String?
-  userAgent String
-  referer   String?
-  clickedAt DateTime          @default(now())
-  link      Link              @relation(fields: [linkId], references: [id], onDelete: Cascade)
-  webhooks  WebhookDelivery[]
+  id             String    @id @default(uuid())
+  linkId         String
+  /// IP stockée selon IP_STORAGE (full | anonymized | none).
+  ip             String?
+  /// HMAC-SHA256 de l'IP complète : visiteurs uniques sans stocker l'IP.
+  ipHash         String?
+  country        String?
+  countryCode    String?
+  city           String?
+  userAgent      String
+  browser        String?
+  os             String?
+  device         String?
+  referer        String?
+  refererHost    String?
+  isBot          Boolean   @default(false)
+  destinationUrl String?
+  variant        String?
+  clickedAt      DateTime  @default(now())
+  enrichedAt     DateTime?
+  anchorId       String?
+  leafIndex      Int?
+  leafHash       String?
 
-  @@index([linkId])
+  link        Link              @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  anchor      Anchor?           @relation(fields: [anchorId], references: [id], onDelete: SetNull)
+  webhooks    WebhookDelivery[]
+  conversions Conversion[]
+
+  @@index([linkId, clickedAt])
+  @@index([anchorId, leafIndex])
+  @@index([enrichedAt])
 }
 
 model WebhookDelivery {
-  id          String         @id @default(uuid())
-  linkId      String
-  clickId     String
-  payload     Json
-  status      DeliveryStatus @default(PENDING)
-  attempts    Int            @default(0)
-  nextRetryAt DateTime?
-  createdAt   DateTime       @default(now())
-  click       ClickEvent     @relation(fields: [clickId], references: [id], onDelete: Cascade)
-  link        Link           @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  id             String         @id @default(uuid())
+  linkId         String
+  clickId        String?
+  event          String
+  payload        Json
+  status         DeliveryStatus @default(PENDING)
+  attempts       Int            @default(0)
+  lastStatusCode Int?
+  lastError      String?
+  deliveredAt    DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @default(now()) @updatedAt
 
-  @@index([linkId])
+  link  Link        @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  click ClickEvent? @relation(fields: [clickId], references: [id], onDelete: SetNull)
+
+  @@index([linkId, createdAt])
   @@index([clickId])
 }
 
-model Task {
-  id          Int      @id @default(autoincrement())
-  title       String
-  description String?
-  completed   Boolean  @default(false)
-  state       String   @default("Pending")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+model Conversion {
+  id         String         @id @default(uuid())
+  linkId     String
+  clickId    String
+  type       ConversionType
+  name       String?
+  /// Montant en unités mineures (centimes).
+  amount     Int?
+  currency   String?
+  externalId String?
+  metadata   Json?
+  createdAt  DateTime       @default(now())
+
+  link  Link       @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  click ClickEvent @relation(fields: [clickId], references: [id], onDelete: Cascade)
+
+  @@unique([linkId, externalId])
+  @@index([linkId, createdAt])
+  @@index([clickId])
 }
-enum TaskState {
-  Pending
-  InProgress
-  Completed
+
+model Anchor {
+  id              String       @id @default(uuid())
+  merkleRoot      String       @unique
+  leafCount       Int
+  /// Feuilles dans l'ordre de l'arbre : les preuves restent calculables même si des clics sont supprimés.
+  leaves          String[]
+  fromClickedAt   DateTime
+  toClickedAt     DateTime
+  status          AnchorStatus @default(COMMITTED)
+  chainId         Int?
+  contractAddress String?
+  txHash          String?
+  blockNumber     BigInt?
+  error           String?
+  createdAt       DateTime     @default(now())
+  anchoredAt      DateTime?
+  /// Nombre d'entrées du journal d'audit de sécurité dans ce lot (le reste : des clics).
+  auditCount      Int          @default(0)
+
+  clicks       ClickEvent[]
+  auditEntries AuditEntry[]
+
+  @@index([status])
+  @@index([createdAt])
 }
 
 enum LinkStatus {
   ACTIVE
   EXPIRED
   DISABLED
+  /// Bloqué pour raison de sécurité (destination dangereuse, signalements).
+  BLOCKED
 }
 
 enum DeliveryStatus {
   PENDING
   DELIVERED
   FAILED
+}
+
+enum ConversionType {
+  LEAD
+  SALE
+  CUSTOM
+}
+
+enum AnchorStatus {
+  /// Racine calculée et stockée, pas (encore) sur la chaîne.
+  COMMITTED
+  /// Transaction envoyée, en attente de confirmation.
+  SUBMITTED
+  /// Transaction minée.
+  CONFIRMED
+}
+
+// --- Sécurité ------------------------------------------------------------------
+
+/// Résultat d'une analyse d'URL (au clic, à la création, vérificateur, revérification).
+model UrlScan {
+  id         String      @id @default(uuid())
+  url        String
+  /// SHA-256 de l'URL normalisée : clé du cache de verdicts.
+  urlHash    String
+  finalUrl   String?
+  /// Chaîne de redirections suivie : [{ url, status }].
+  chain      Json
+  /// Signaux détectés : [{ source, code, score, detail }].
+  signals    Json
+  score      Int
+  verdict    ScanVerdict
+  /// Vérifications non terminées dans le temps imparti.
+  incomplete String[]    @default([])
+  trigger    String
+  durationMs Int
+  createdAt  DateTime    @default(now())
+
+  screenshot ScanScreenshot?
+
+  @@index([urlHash, createdAt])
+  @@index([createdAt])
+}
+
+model ScanScreenshot {
+  scanId    String   @id
+  png       Bytes
+  createdAt DateTime @default(now())
+
+  scan UrlScan @relation(fields: [scanId], references: [id], onDelete: Cascade)
+}
+
+/// Décision de sécurité prise au clic (lien court ou lien protégé d'un e-mail). Pas d'identité : IP hachée.
+model SecurityEvent {
+  id        String         @id @default(uuid())
+  source    String
+  linkId    String?
+  url       String
+  host      String
+  action    SecurityAction
+  score     Int
+  scanId    String?
+  ipHash    String?
+  userAgent String?
+  createdAt DateTime       @default(now())
+
+  link Link? @relation(fields: [linkId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])
+  @@index([host, createdAt])
+  @@index([linkId, createdAt])
+}
+
+model AbuseReport {
+  id         String      @id @default(uuid())
+  linkId     String
+  reason     String
+  details    String?
+  contact    String?
+  ipHash     String
+  status     AbuseStatus @default(OPEN)
+  resolution String?
+  createdAt  DateTime    @default(now())
+  resolvedAt DateTime?
+
+  link Link @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@unique([linkId, ipHash])
+  @@index([status, createdAt])
+}
+
+/// Campagne de sensibilisation au phishing (exercice autorisé et annoncé).
+model PhishingCampaign {
+  id                  String         @id @default(uuid())
+  name                String
+  status              CampaignStatus @default(DRAFT)
+  subject             String
+  fromName            String
+  fromEmail           String
+  html                String
+  text                String?
+  /// Page de formation externe ; sinon page intégrée.
+  trainingUrl         String?
+  /// Résultats agrégés uniquement (pas de résultat nominatif exposé par l'API).
+  anonymized          Boolean        @default(true)
+  authorizedBy        String
+  employeesInformedAt DateTime
+  createdAt           DateTime       @default(now())
+  launchedAt          DateTime?
+  endedAt             DateTime?
+
+  targets CampaignTarget[]
+
+  @@index([createdAt])
+}
+
+model CampaignTarget {
+  id         String    @id @default(uuid())
+  campaignId String
+  email      String
+  firstName  String?
+  department String?
+  token      String    @unique
+  sentAt     DateTime?
+  sendError  String?
+  openedAt   DateTime?
+  clickedAt  DateTime?
+  clickCount Int       @default(0)
+  reportedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  campaign PhishingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, email])
+  @@index([campaignId])
+}
+
+enum ScanVerdict {
+  ALLOW
+  WARN
+  BLOCK
+}
+
+enum SecurityAction {
+  ALLOWED
+  WARNED
+  BYPASSED
+  BLOCKED
+}
+
+enum AbuseStatus {
+  OPEN
+  DISMISSED
+  ACTIONED
+}
+
+enum CampaignStatus {
+  DRAFT
+  RUNNING
+  ENDED
+}
+
+/// Journal d'audit de sécurité, append-only, ancré dans le même arbre de Merkle que les clics.
+/// La chaîne ne reçoit que la racine : aucune URL ni donnée personnelle n'y est publiée.
+model AuditEntry {
+  id            String   @id @default(uuid())
+  /// scan.completed, security.decision, link.blocked, link.unblocked, abuse.reported…
+  kind          String
+  subjectType   String
+  subjectId     String
+  occurredAt    DateTime
+  payload       Json
+  /// keccak256 du JSON canonique (clés triées) du payload.
+  payloadDigest String
+  anchorId      String?
+  leafIndex     Int?
+  leafHash      String?
+  createdAt     DateTime @default(now())
+
+  anchor Anchor? @relation(fields: [anchorId], references: [id], onDelete: SetNull)
+
+  @@index([subjectType, subjectId, occurredAt])
+  @@index([kind, occurredAt])
+  @@index([anchorId, occurredAt])
 }

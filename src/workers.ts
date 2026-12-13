@@ -1,15 +1,135 @@
-import "./infrastructure/queue/workers/GeolocWorker";
-import "./infrastructure/queue/workers/WebhookWorker";
-import "./infrastructure/queue/workers/ExpirationWorker";
-import "./infrastructure/queue/workers/SSEWorker";
-import { enqueueExpirationJob } from "./infrastructure/queue/jobs/expiration.job";
+import "dotenv/config";
+import { Worker, type Job } from "bullmq";
+import { loadEnv } from "./config/env";
+import { createContainer } from "./container";
+import type { JobMap } from "./domain/services";
+import { QUEUES } from "./infrastructure/queue/BullMQJobQueue";
 
-async function main() {
-    console.log("Workers started");
-    await enqueueExpirationJob();
+const env = loadEnv();
+const c = await createContainer(env);
+const log = c.logger.child({ component: "workers" });
+const connection = c.redis;
+
+const workers = [
+    new Worker<JobMap["click.process"]>(
+        QUEUES.clicks,
+        (job) => c.useCases.processClick.execute(job.data),
+        { connection, concurrency: 20 },
+    ),
+
+    new Worker<JobMap["webhook.deliver"]>(
+        QUEUES.webhooks,
+        async (job: Job<JobMap["webhook.deliver"]>) => {
+            const finalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+            const outcome = await c.useCases.deliverWebhook.execute({
+                deliveryId: job.data.deliveryId,
+                finalAttempt,
+            });
+            // Une exception fait réessayer BullMQ selon le backoff configuré.
+            if (outcome === "retry") throw new Error("webhook delivery failed, will retry");
+            return outcome;
+        },
+        { connection, concurrency: 10 },
+    ),
+
+    new Worker(QUEUES.maintenance, () => c.useCases.runMaintenance.execute(), { connection }),
+
+    // Concurrence 1 : deux lots d'ancrage ne tournent jamais en même temps.
+    new Worker(QUEUES.anchors, () => c.useCases.runAnchoring.execute(), { connection, concurrency: 1 }),
+
+    new Worker(
+        QUEUES.security,
+        async (job: Job) => {
+            switch (job.name) {
+                case "link.scan": {
+                    const data = job.data as JobMap["link.scan"];
+                    const result = await c.useCases.scanLink.execute(data.linkId, data.reason);
+                    return { blocked: result.blocked, riskScore: result.riskScore };
+                }
+                case "security.alert":
+                    return c.useCases.deliverSecurityAlert.execute(job.data as JobMap["security.alert"]);
+                case "feeds.sync":
+                    return c.useCases.syncThreatFeeds();
+                case "registry.watch":
+                    return c.useCases.watchRegistry?.execute() ?? null;
+                default:
+                    throw new Error(`unknown security job ${job.name}`);
+            }
+        },
+        { connection, concurrency: 5 },
+    ),
+
+    // Débit limité : un serveur SMTP refuse les rafales (et elles ressemblent à du spam).
+    new Worker(
+        QUEUES.mail,
+        async (job: Job) => {
+            switch (job.name) {
+                case "mail.check": {
+                    const data = job.data as JobMap["mail.check"];
+                    const result = await c.useCases.checkMail.execute(Buffer.from(data.raw, "latin1"));
+                    return { urls: result.scans.length, replied: result.replied, simulations: result.reportedSimulations };
+                }
+                case "campaign.send": {
+                    const data = job.data as JobMap["campaign.send"];
+                    const finalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
+                    return c.useCases.sendCampaignEmail.execute(data.targetId, finalAttempt);
+                }
+                default:
+                    throw new Error(`unknown mail job ${job.name}`);
+            }
+        },
+        { connection, concurrency: 2, limiter: { max: env.MAIL_RATE_PER_MINUTE, duration: 60_000 } },
+    ),
+];
+
+for (const worker of workers) {
+    worker.on("failed", (job, err) => log.warn({ queue: worker.name, jobId: job?.id, err: err.message }, "job failed"));
+    worker.on("error", (err) => log.error({ queue: worker.name, err }, "worker error"));
 }
 
-main().catch((err) => {
-    console.error("Error starting workers", err);
-    process.exit(1);
-});
+// Planification idempotente : redémarrer les workers ne duplique pas les tâches.
+await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler("maintenance", { every: 60_000 });
+await c.bullmq!.queue(QUEUES.anchors).upsertJobScheduler(
+    "anchoring",
+    { pattern: env.ANCHOR_CRON },
+    { name: "anchor.run", data: { trigger: "schedule" } },
+);
+
+if (c.feeds.length) {
+    await c.bullmq!.queue(QUEUES.security).upsertJobScheduler(
+        "threat-feeds",
+        { every: env.THREAT_FEED_REFRESH_MINUTES * 60_000 },
+        { name: "feeds.sync", data: { trigger: "schedule" } },
+    );
+    // Le planificateur lance aussi une première synchronisation immédiate.
+}
+
+if (c.useCases.watchRegistry && env.REGISTRY_WATCH_MINUTES > 0) {
+    await c.bullmq!.queue(QUEUES.security).upsertJobScheduler(
+        "registry-watch",
+        { every: env.REGISTRY_WATCH_MINUTES * 60_000 },
+        { name: "registry.watch", data: { trigger: "schedule" } },
+    );
+} else {
+    await c.bullmq!.queue(QUEUES.security).removeJobScheduler("registry-watch");
+}
+
+log.info(
+    {
+        anchorCron: env.ANCHOR_CRON,
+        onChain: env.anchoringOnChain,
+        geo: env.GEO_PROVIDER,
+        feeds: c.feeds.map((f) => f.name),
+        clickProtection: env.CLICK_PROTECTION,
+    },
+    "workers started",
+);
+
+async function shutdown(signal: string) {
+    log.info({ signal }, "shutting down workers");
+    await Promise.all(workers.map((w) => w.close()));
+    await c.close();
+    process.exit(0);
+}
+process.once("SIGINT", () => void shutdown("SIGINT"));
+process.once("SIGTERM", () => void shutdown("SIGTERM"));

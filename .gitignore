@@ -34,3 +34,12 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .DS_Store
 
 /generated/prisma
+
+# Hardhat (sorties de build, régénérées par ./hh.sh compile)
+artifacts
+cache
+types
+ignition/deployments/chain-31337
+
+# Base GeoIP locale
+*.mmdb

@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Klio · Tableau de bord</title>
+<style>
+:root{color-scheme:light dark;--fg:#1d1d1f;--muted:#5f5f66;--bg:#f5f5f7;--card:#fff;--line:#e2e2e7;--accent:#3b5bdb;--on-accent:#fff;--accent-soft:#3b5bdb22;--ok:#237032;--warn:#b33d07;--bad:#b02525}
+@media(prefers-color-scheme:dark){:root{--fg:#f2f2f5;--muted:#a3a3aa;--bg:#0f0f11;--card:#18181b;--line:#2c2c31;--accent:#8ea2ff;--on-accent:#0f0f11;--accent-soft:#8ea2ff26;--ok:#69db7c;--warn:#ffa94d;--bad:#ff8787}}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;gap:16px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
+header h1{font-size:16px;margin:0;font-weight:650}header .sp{flex:1}
+header input{width:240px}
+a{color:var(--accent)}
+.layout{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:20px;padding:20px;max-width:1500px;margin:0 auto}
+@media(max-width:900px){.layout{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:0 0 12px;font-weight:600}
+.stack>*+*{margin-top:16px}
+label{display:block;font-size:12px;color:var(--muted);margin:8px 0 4px}
+input,select{font:inherit;width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.row{display:flex;gap:8px}.row>*{flex:1}
+.check{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--fg);font-size:13px}.check input{width:auto}
+button{font:inherit;padding:8px 14px;border:1px solid transparent;border-radius:8px;background:var(--accent);color:var(--on-accent);cursor:pointer;font-weight:550}
+button.ghost{background:transparent;color:var(--fg);border-color:var(--line)}
+button:disabled{opacity:.5;cursor:default}
+.links{list-style:none;margin:0;padding:0;max-height:60vh;overflow:auto}
+.links li{padding:10px;border-radius:8px;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:2px 8px}
+.links li:hover{background:var(--accent-soft)}.links li.sel{background:var(--accent-soft);outline:1px solid var(--accent)}
+.code{font-weight:600}.target{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;grid-column:1/-1}
+.badge{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid currentColor;align-self:center}
+.ACTIVE{color:var(--ok)}.EXPIRED{color:var(--warn)}.DISABLED{color:var(--bad)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:12px}
+.kpi{padding:12px;border:1px solid var(--line);border-radius:10px}.kpi b{display:block;font-size:24px;font-variant-numeric:tabular-nums}.kpi span{color:var(--muted);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:500}td.num{text-align:right;font-variant-numeric:tabular-nums}
+.bar{height:6px;background:var(--accent);border-radius:3px;min-width:2px}
+.feed{max-height:260px;overflow:auto;font-size:13px}.feed div{padding:6px 0;border-bottom:1px solid var(--line)}
+.feed .new{animation:flash 1.2s ease-out}@keyframes flash{from{background:var(--accent-soft)}to{background:transparent}}
+.muted{color:var(--muted)}.err{color:var(--bad);min-height:1.2em;margin-top:8px}
+.head{display:flex;align-items:center;gap:16px;flex-wrap:wrap}.head .sp{flex:1}
+.short{font-size:18px;font-weight:650}
+svg text{fill:var(--muted);font-size:10px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--muted);margin-right:6px}.dot.on{background:var(--ok)}
+.empty{padding:40px;text-align:center;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Klio</h1>
+  <span class="sp"></span>
+  <label for="apiKey" class="muted" style="margin:0">Clé admin</label>
+  <input id="apiKey" type="password" placeholder="optionnelle" autocomplete="off">
+  <a href="/docs" target="_blank" rel="noopener">API</a>
+</header>
+
+<div class="layout">
+  <aside class="stack">
+    <form id="createForm" class="card">
+      <h2>Nouveau lien</h2>
+      <label for="f-url">URL de destination</label>
+      <input id="f-url" name="targetUrl" type="url" required placeholder="https://…">
+      <div class="row">
+        <div><label for="f-alias">Alias</label><input id="f-alias" name="alias" placeholder="auto"></div>
+        <div><label for="f-tags">Tags</label><input id="f-tags" name="tags" placeholder="promo, mail"></div>
+      </div>
+      <div class="row">
+        <div><label for="f-max">Clics max</label><input id="f-max" name="maxClicks" type="number" min="1" placeholder="illimité"></div>
+        <div><label for="f-exp">Expire le</label><input id="f-exp" name="expiresAt" type="datetime-local"></div>
+      </div>
+      <label for="f-pw">Mot de passe</label>
+      <input id="f-pw" name="password" type="password" minlength="4" placeholder="aucun" autocomplete="new-password">
+      <label class="check"><input type="checkbox" name="trackConversions"> Suivre les conversions (klio_id)</label>
+      <label class="check"><input type="checkbox" name="publicStats"> Stats publiques vérifiables</label>
+      <button type="submit" style="margin-top:12px;width:100%">Créer</button>
+      <div class="err" id="createErr" role="alert"></div>
+    </form>
+
+    <section class="card">
+      <h2>Liens</h2>
+      <input id="search" type="search" placeholder="Rechercher…" aria-label="Rechercher un lien">
+      <ul class="links" id="links" style="margin-top:8px"></ul>
+      <button class="ghost" id="more" style="width:100%;margin-top:8px" hidden>Plus</button>
+    </section>
+  </aside>
+
+  <main id="detail" class="stack"><div class="card empty">Sélectionne un lien pour voir ses clics.</div></main>
+</div>
+
+<template id="detailTpl">
+  <section class="card">
+    <div class="head">
+      <div>
+        <div class="short"><a data-f="shortUrl" target="_blank" rel="noopener"></a></div>
+        <div class="muted" data-f="targetUrl"></div>
+      </div>
+      <span class="sp"></span>
+      <button class="ghost" data-a="copy">Copier</button>
+      <a data-f="csv" class="ghost" style="text-decoration:none"><button class="ghost" type="button">Export CSV</button></a>
+      <a data-f="verify" target="_blank" rel="noopener" hidden>Page de vérification</a>
+      <span data-f="qr"></span>
+    </div>
+  </section>
+  <section class="kpis">
+    <div class="kpi"><b data-k="clicks">–</b><span>clics (humains)</span></div>
+    <div class="kpi"><b data-k="unique">–</b><span>visiteurs uniques</span></div>
+    <div class="kpi"><b data-k="bots">–</b><span>robots filtrés</span></div>
+    <div class="kpi"><b data-k="remaining">–</b><span>clics restants</span></div>
+    <div class="kpi"><b data-k="conv">–</b><span>conversions</span></div>
+  </section>
+  <section class="card"><h2>Clics dans le temps</h2><div data-f="chart"></div></section>
+  <section class="grid2" data-f="breakdowns"></section>
+  <section class="grid2">
+    <div class="card"><h2><span class="dot" data-f="live"></span>En direct</h2><div class="feed" data-f="feed"><div class="muted">En attente de clics…</div></div></div>
+    <div class="card"><h2>Derniers clics</h2><div style="max-height:260px;overflow:auto"><table data-f="log"></table></div></div>
+  </section>
+</template>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const keyInput = $("#apiKey");
+keyInput.value = localStorage.getItem("klio.apiKey") ?? "";
+keyInput.addEventListener("change", () => { localStorage.setItem("klio.apiKey", keyInput.value); loadLinks(true); });
+
+const fmt = new Intl.NumberFormat("fr-FR");
+const LABELS = { country: "Pays", city: "Villes", device: "Appareils", browser: "Navigateurs", os: "Systèmes", refererHost: "Provenance", variant: "Variantes" };
+
+async function api(path, options = {}) {
+  const headers = { ...(options.body ? { "content-type": "application/json" } : {}) };
+  if (keyInput.value) headers.authorization = `Bearer ${keyInput.value}`;
+  const res = await fetch(`/api${path}`, { ...options, headers });
+  if (res.status === 204) return null;
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error?.details?.[0]?.message ?? data.error?.message ?? res.statusText);
+  return data;
+}
+const withKey = (url) => keyInput.value ? `${url}${url.includes("?") ? "&" : "?"}api_key=${encodeURIComponent(keyInput.value)}` : url;
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  for (const c of children) node.append(c);
+  return node;
+}
+
+// --- Liste ---------------------------------------------------------------
+let cursor = null, selected = null, search = "";
+async function loadLinks(reset = false) {
+  if (reset) { cursor = null; $("#links").replaceChildren(); }
+  try {
+    const q = new URLSearchParams({ limit: "30", ...(cursor ? { cursor } : {}), ...(search ? { q: search } : {}) });
+    const page = await api(`/links?${q}`);
+    for (const link of page.items) $("#links").append(linkItem(link));
+    cursor = page.nextCursor;
+    $("#more").hidden = !cursor;
+    if (reset && !page.items.length) $("#links").append(el("li", { className: "muted", textContent: "Aucun lien." }));
+  } catch (e) {
+    $("#links").replaceChildren(el("li", { className: "err", textContent: e.message }));
+  }
+}
+function linkItem(link) {
+  const li = el("li", { tabIndex: 0 },
+    el("span", { className: "code", textContent: `/${link.code}` }),
+    el("span", { className: `badge ${link.status}`, textContent: link.status.toLowerCase() }),
+    el("span", { className: "target", textContent: `${fmt.format(link.clickCount)} clics · ${link.targetUrl}` }));
+  li.dataset.id = link.id;
+  if (selected?.id === link.id) li.classList.add("sel");
+  const open = () => select(link);
+  li.addEventListener("click", open);
+  li.addEventListener("keydown", (e) => e.key === "Enter" && open());
+  return li;
+}
+$("#more").addEventListener("click", () => loadLinks());
+let searchTimer;
+$("#search").addEventListener("input", (e) => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { search = e.target.value.trim(); loadLinks(true); }, 250); });
+
+// --- Création -------------------------------------------------------------
+$("#createForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  const body = { targetUrl: f.get("targetUrl") };
+  if (f.get("alias")) body.alias = f.get("alias").trim();
+  const tags = String(f.get("tags") ?? "").split(",").map((t) => t.trim()).filter(Boolean);
+  if (tags.length) body.tags = tags;
+  if (f.get("maxClicks")) body.maxClicks = Number(f.get("maxClicks"));
+  if (f.get("expiresAt")) body.expiresAt = new Date(f.get("expiresAt")).toISOString();
+  if (f.get("password")) body.password = f.get("password");
+  if (f.get("trackConversions")) body.trackConversions = true;
+  if (f.get("publicStats")) body.publicStats = true;
+  $("#createErr").textContent = "";
+  try {
+    const link = await api("/links", { method: "POST", body: JSON.stringify(body) });
+    e.target.reset();
+    await loadLinks(true);
+    select(link);
+  } catch (err) { $("#createErr").textContent = err.message; }
+});
+
+// --- Détail ---------------------------------------------------------------
+let stream = null;
+async function select(link) {
+  selected = link;
+  history.replaceState(null, "", `#${encodeURIComponent(link.code)}`);
+  document.querySelectorAll("#links li").forEach((li) => li.classList.toggle("sel", li.dataset.id === link.id));
+  const view = $("#detailTpl").content.cloneNode(true);
+  const f = (name) => view.querySelector(`[data-f="${name}"]`);
+  f("shortUrl").href = link.shortUrl; f("shortUrl").textContent = link.shortUrl.replace(/^https?:\/\//, "");
+  f("targetUrl").textContent = link.targetUrl;
+  f("csv").href = withKey(`/api/links/${link.id}/clicks.csv`);
+  f("qr").replaceWith(el("img", { src: `/${encodeURIComponent(link.code)}/qr?size=144`, width: 72, height: 72, alt: "QR code du lien" }));
+  if (link.publicStats) { f("verify").hidden = false; f("verify").href = `/verify/${encodeURIComponent(link.code)}`; }
+  view.querySelector('[data-a="copy"]').addEventListener("click", (e) => {
+    navigator.clipboard.writeText(link.shortUrl); e.target.textContent = "Copié"; setTimeout(() => (e.target.textContent = "Copier"), 1200);
+  });
+  $("#detail").replaceChildren(view);
+  await refresh(link);
+  openStream(link);
+}
+
+async function refresh(link) {
+  if (selected?.id !== link.id) return;
+  try {
+    const [stats, clicks] = await Promise.all([api(`/links/${link.id}/stats`), api(`/links/${link.id}/clicks?limit=50&includeBots=true`)]);
+    const k = (name, v) => ($(`[data-k="${name}"]`).textContent = v);
+    k("clicks", fmt.format(stats.summary.clicks));
+    k("unique", fmt.format(stats.summary.uniqueVisitors));
+    k("bots", fmt.format(stats.summary.botClicks));
+    k("remaining", stats.link.clicksRemaining == null ? "∞" : fmt.format(stats.link.clicksRemaining));
+    k("conv", fmt.format(stats.conversions.leads + stats.conversions.sales));
+    renderChart($('[data-f="chart"]'), stats.timeseries, stats.range.interval);
+    renderBreakdowns($('[data-f="breakdowns"]'), stats.breakdowns);
+    renderLog($('[data-f="log"]'), clicks.items);
+  } catch (e) {
+    $("#detail").prepend(el("div", { className: "card err", textContent: e.message }));
+  }
+}
+
+function renderChart(target, series, interval) {
+  if (!series.length) { target.replaceChildren(el("div", { className: "muted", textContent: "Pas encore de données." })); return; }
+  const W = 800, H = 160, pad = 18, max = Math.max(1, ...series.map((p) => p.clicks));
+  const bw = (W - pad) / series.length;
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H + 16}`); svg.setAttribute("width", "100%"); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `Clics par ${interval === "hour" ? "heure" : "jour"}`);
+  series.forEach((p, i) => {
+    const h = (p.clicks / max) * (H - pad);
+    const r = document.createElementNS(ns, "rect");
+    Object.entries({ x: pad + i * bw + 1, y: H - h, width: Math.max(1, bw - 2), height: h, rx: 2, fill: "var(--accent)" }).forEach(([a, v]) => r.setAttribute(a, v));
+    const t = document.createElementNS(ns, "title");
+    t.textContent = `${new Date(p.bucket).toLocaleString("fr-FR")} : ${p.clicks} clic(s)`;
+    r.append(t); svg.append(r);
+  });
+  const label = (x, text, anchor) => { const t = document.createElementNS(ns, "text"); t.setAttribute("x", x); t.setAttribute("y", H + 12); t.setAttribute("text-anchor", anchor); t.textContent = text; svg.append(t); };
+  const d = (p) => new Date(p.bucket).toLocaleString("fr-FR", interval === "hour" ? { day: "2-digit", month: "2-digit", hour: "2-digit" } : { day: "2-digit", month: "short" });
+  label(pad, d(series[0]), "start"); label(W, d(series.at(-1)), "end");
+  const top = document.createElementNS(ns, "text"); top.setAttribute("x", 0); top.setAttribute("y", pad); top.textContent = max; svg.append(top);
+  target.replaceChildren(svg);
+}
+
+function renderBreakdowns(target, breakdowns) {
+  target.replaceChildren();
+  for (const [dim, rows] of Object.entries(breakdowns)) {
+    if (!rows.length || (dim === "variant" && rows.every((r) => r.value === "unknown"))) continue;
+    const max = Math.max(...rows.map((r) => r.clicks));
+    const table = el("table", {}, el("tbody"));
+    for (const r of rows) {
+      table.tBodies[0].append(el("tr", {},
+        el("td", { textContent: r.value === "unknown" ? "inconnu" : r.value }),
+        el("td", { style: "width:40%" }, el("div", { className: "bar", style: `width:${(r.clicks / max) * 100}%` })),
+        el("td", { className: "num", textContent: fmt.format(r.clicks) })));
+    }
+    target.append(el("div", { className: "card" }, el("h2", { textContent: LABELS[dim] ?? dim }), table));
+  }
+}
+
+function describeClick(c) {
+  const where = [c.city, c.country].filter(Boolean).join(", ") || "lieu inconnu";
+  const what = [c.browser, c.os, c.device].filter(Boolean).join(" · ") || "appareil inconnu";
+  return `${where} — ${what}${c.isBot ? " — robot" : ""}${c.refererHost ? ` — via ${c.refererHost}` : ""}`;
+}
+
+function renderLog(table, items) {
+  const head = el("thead", {}, el("tr", {}, ...["Quand", "Où", "Appareil", "Provenance", ""].map((h) => el("th", { textContent: h }))));
+  const body = el("tbody");
+  for (const c of items) {
+    body.append(el("tr", {},
+      el("td", { textContent: new Date(c.clickedAt).toLocaleString("fr-FR") }),
+      el("td", { textContent: [c.city, c.countryCode].filter(Boolean).join(", ") || "—" }),
+      el("td", { textContent: [c.browser, c.os].filter(Boolean).join(" / ") || c.device || "—" }),
+      el("td", { textContent: c.refererHost ?? "direct" }),
+      el("td", { className: "muted", textContent: [c.isBot ? "robot" : "", c.anchored ? "ancré" : ""].filter(Boolean).join(" · ") })));
+  }
+  table.replaceChildren(head, body);
+  if (!items.length) table.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { className: "muted", textContent: "Aucun clic." }))));
+}
+
+function openStream(link) {
+  stream?.close();
+  stream = new EventSource(withKey(`/api/events?link=${encodeURIComponent(link.id)}`));
+  const dot = () => $('[data-f="live"]');
+  stream.onopen = () => dot()?.classList.add("on");
+  stream.onerror = () => dot()?.classList.remove("on");
+  let pending;
+  stream.addEventListener("click", (e) => {
+    const { click } = JSON.parse(e.data);
+    const feed = $('[data-f="feed"]');
+    if (!feed) return;
+    if (feed.firstElementChild?.classList.contains("muted")) feed.replaceChildren();
+    feed.prepend(el("div", { className: "new", textContent: `${new Date(click.clickedAt).toLocaleTimeString("fr-FR")} · ${describeClick(click)}` }));
+    clearTimeout(pending);
+    pending = setTimeout(() => refresh(link), 800);
+  });
+}
+
+loadLinks(true).then(async () => {
+  const code = decodeURIComponent(location.hash.slice(1));
+  if (code) { try { select(await api(`/links/${encodeURIComponent(code)}`)); } catch {} }
+});
+</script>
+</body>
+</html>

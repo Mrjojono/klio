@@ -1,0 +1,366 @@
+import { createHmac } from "node:crypto";
+import { PrismaClient } from "@prisma/client";
+import { Redis } from "ioredis";
+import pino from "pino";
+import {
+    BuildVerificationReportUseCase,
+    GetAuditProofUseCase,
+    GetClickProofUseCase,
+    VerifyProofUseCase,
+} from "./application/anchors/Proofs";
+import { AuditLog } from "./application/audit/AuditLog";
+import { RunAnchoringUseCase } from "./application/anchors/RunAnchoring";
+import { CampaignAdmin, CampaignTracker, SendCampaignEmailUseCase } from "./application/campaigns/Campaigns";
+import { ProcessClickUseCase } from "./application/clicks/ProcessClick";
+import { TrackConversionUseCase } from "./application/conversions/TrackConversion";
+import { ConfigureWebhookUseCase } from "./application/links/ConfigureWebhook";
+import { CreateLinkUseCase } from "./application/links/CreateLink";
+import { DestinationGuard } from "./application/links/DestinationGuard";
+import { LinkLifecycle } from "./application/links/LinkLifecycle";
+import { UpdateLinkUseCase } from "./application/links/UpdateLink";
+import { CheckMailUseCase } from "./application/mail/CheckMail";
+import { RewriteEmailUseCase } from "./application/mail/RewriteEmail";
+import { RunMaintenanceUseCase } from "./application/maintenance/RunMaintenance";
+import { ResolveRedirectUseCase } from "./application/redirect/ResolveRedirect";
+import { ReportAbuseUseCase, ResolveAbuseReportUseCase } from "./application/security/AbuseReports";
+import { ClickProtection } from "./application/security/ClickProtection";
+import { SafeLinks } from "./application/security/SafeLinks";
+import { ScanLinkUseCase } from "./application/security/ScanLink";
+import { DeliverSecurityAlertUseCase, SecurityAlerts } from "./application/security/SecurityAlerts";
+import { UrlScanner } from "./application/security/UrlScanner";
+import { GetLinkStatsUseCase } from "./application/stats/GetLinkStats";
+import { DeliverWebhookUseCase, RedeliverWebhookUseCase } from "./application/webhooks/DeliverWebhook";
+import { WebhookEmitter } from "./application/webhooks/WebhookEmitter";
+import type { Env } from "./config/env";
+import type {
+    IAnchorRegistry,
+    IRegistryMonitor,
+    IStateStore,
+    IDomainAgeLookup,
+    IEventBus,
+    IGeoLocator,
+    IJobQueue,
+    IMailer,
+    IRedirectResolver,
+    IScreenshotter,
+    ISyncableThreatSource,
+    IThreatSource,
+    IWebhookTransport,
+    IWebhookUrlPolicy,
+    Logger,
+} from "./domain/services";
+import { KlioRegistryClient } from "./infrastructure/blockchain/KlioRegistryClient";
+import { IpApiGeoLocator, MaxMindGeoLocator, NoopGeoLocator } from "./infrastructure/geo/geolocators";
+import { PrismaAnchorRepository } from "./infrastructure/persistence/PrismaAnchorRepository";
+import { PrismaAuditRepository } from "./infrastructure/persistence/PrismaAuditRepository";
+import { RedisStateStore } from "./infrastructure/persistence/RedisStateStore";
+import { WatchRegistryUseCase } from "./application/anchors/WatchRegistry";
+import { PrismaClickAnalytics } from "./infrastructure/persistence/PrismaClickAnalytics";
+import { PrismaClickRepository } from "./infrastructure/persistence/PrismaClickRepository";
+import { PrismaConversionRepository } from "./infrastructure/persistence/PrismaConversionRepository";
+import { PrismaLinkRepository } from "./infrastructure/persistence/PrismaLinkRepository";
+import { PrismaWebhookRepository } from "./infrastructure/persistence/PrismaWebhookRepository";
+import { BullMQJobQueue } from "./infrastructure/queue/BullMQJobQueue";
+import { RedisEventBus } from "./infrastructure/realtime/RedisEventBus";
+import { NodemailerMailer } from "./infrastructure/mail/NodemailerMailer";
+import { PrismaCampaignRepository } from "./infrastructure/persistence/PrismaCampaignRepository";
+import {
+    PrismaAbuseReportRepository,
+    PrismaScanRepository,
+    PrismaSecurityEventRepository,
+} from "./infrastructure/persistence/PrismaSecurityRepositories";
+import { GotenbergScreenshotter } from "./infrastructure/threats/GotenbergScreenshotter";
+import { HttpRedirectResolver } from "./infrastructure/threats/HttpRedirectResolver";
+import { RdapDomainAge } from "./infrastructure/threats/RdapDomainAge";
+import { SafeBrowsingSource } from "./infrastructure/threats/SafeBrowsingSource";
+import { TextFeedSource } from "./infrastructure/threats/TextFeedSource";
+import { UrlhausSource } from "./infrastructure/threats/UrlhausSource";
+import { IpPrivacy } from "./infrastructure/security/ip";
+import { ScryptPasswordHasher } from "./infrastructure/security/ScryptPasswordHasher";
+import { WebhookUrlPolicy } from "./infrastructure/security/WebhookUrlPolicy";
+import { UserAgentParser } from "./infrastructure/visitor/UserAgentParser";
+import { FetchWebhookTransport } from "./infrastructure/webhooks/FetchWebhookTransport";
+
+/** Remplacements possibles (tests, outils) pour les services qui sortent du processus. */
+export type ContainerOverrides = Partial<{
+    logger: Logger & pino.Logger;
+    jobs: IJobQueue;
+    eventBus: IEventBus;
+    geo: IGeoLocator;
+    registry: IAnchorRegistry | null;
+    registryMonitor: IRegistryMonitor | null;
+    state: IStateStore;
+    threatSources: IThreatSource[];
+    redirectResolver: IRedirectResolver;
+    domainAge: IDomainAgeLookup | null;
+    screenshotter: IScreenshotter | null;
+    mailer: IMailer | null;
+    webhookPolicy: IWebhookUrlPolicy;
+    webhookTransport: IWebhookTransport;
+}>;
+
+export function redisConnection(env: Env) {
+    const options = { maxRetriesPerRequest: null };
+    return env.REDIS_URL
+        ? new Redis(env.REDIS_URL, options)
+        : new Redis({ host: env.REDIS_HOST, port: env.REDIS_PORT, ...options });
+}
+
+async function createGeoLocator(env: Env): Promise<IGeoLocator> {
+    if (env.GEO_PROVIDER === "maxmind") return MaxMindGeoLocator.open(env.GEOIP_DB_PATH!);
+    if (env.GEO_PROVIDER === "ipapi") return new IpApiGeoLocator();
+    return new NoopGeoLocator();
+}
+
+export async function createContainer(env: Env, overrides: ContainerOverrides = {}) {
+    const logger = overrides.logger ?? pino({ level: env.LOG_LEVEL });
+    const prisma = new PrismaClient();
+    const redis = redisConnection(env);
+    const redisSubscriber = redisConnection(env);
+
+    const bullmq = overrides.jobs ? null : new BullMQJobQueue(redis);
+    const jobs: IJobQueue = overrides.jobs ?? bullmq!;
+    const eventBus = overrides.eventBus ?? new RedisEventBus(redis, redisSubscriber, logger);
+    const geo = overrides.geo ?? (await createGeoLocator(env));
+    const registry =
+        overrides.registry !== undefined
+            ? overrides.registry
+            : env.anchoringOnChain
+              ? new KlioRegistryClient({
+                    chain: env.ANCHOR_CHAIN,
+                    rpcUrl: env.ANCHOR_RPC_URL,
+                    address: env.KLIO_REGISTRY_ADDRESS as `0x${string}`,
+                    signer: env.anchorSigner!,
+                })
+              : null;
+    /** Le client réel sert aussi de moniteur ; les tests peuvent en fournir un. */
+    const registryMonitor: IRegistryMonitor | null =
+        overrides.registryMonitor !== undefined
+            ? overrides.registryMonitor
+            : registry instanceof KlioRegistryClient
+              ? registry
+              : null;
+    const state: IStateStore = overrides.state ?? new RedisStateStore(redis);
+    // Clés dérivées du secret principal : une seule valeur à gérer en production.
+    const derivedKey = (purpose: string) => createHmac("sha256", env.IP_HASH_SECRET).update(`klio:${purpose}`).digest();
+
+    const feeds: ISyncableThreatSource[] = overrides.threatSources
+        ? []
+        : env.threatFeeds.map((f) => new TextFeedSource(f.name, f.url, redis, logger));
+    const threatSources: IThreatSource[] = overrides.threatSources ?? [
+        ...feeds,
+        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis)] : []),
+        ...(env.SAFE_BROWSING_API_KEY ? [new SafeBrowsingSource(env.SAFE_BROWSING_API_KEY)] : []),
+    ];
+    const httpResolver = new HttpRedirectResolver(env.ALLOW_PRIVATE_WEBHOOK_URLS);
+    const redirectResolver = overrides.redirectResolver ?? httpResolver;
+    const domainAge =
+        overrides.domainAge !== undefined
+            ? overrides.domainAge
+            : env.DOMAIN_AGE_CHECK
+              ? new RdapDomainAge(env.RDAP_BASE_URL, redis)
+              : null;
+    const screenshotter =
+        overrides.screenshotter !== undefined
+            ? overrides.screenshotter
+            : env.SCREENSHOT_URL
+              ? new GotenbergScreenshotter(env.SCREENSHOT_URL, httpResolver)
+              : null;
+    const nodemailer = overrides.mailer === undefined && env.SMTP_URL ? new NodemailerMailer(env.SMTP_URL) : null;
+    const mailer: IMailer | null = overrides.mailer !== undefined ? overrides.mailer : nodemailer;
+    const webhookPolicy = overrides.webhookPolicy ?? new WebhookUrlPolicy(env.ALLOW_PRIVATE_WEBHOOK_URLS);
+    const webhookTransport = overrides.webhookTransport ?? new FetchWebhookTransport();
+    const passwords = new ScryptPasswordHasher();
+    const ipPrivacy = new IpPrivacy(env.IP_HASH_SECRET, env.IP_STORAGE);
+    const userAgents = new UserAgentParser();
+
+    const repos = {
+        links: new PrismaLinkRepository(prisma),
+        clicks: new PrismaClickRepository(prisma),
+        anchors: new PrismaAnchorRepository(prisma),
+        webhooks: new PrismaWebhookRepository(prisma),
+        conversions: new PrismaConversionRepository(prisma),
+        analytics: new PrismaClickAnalytics(prisma),
+        scans: new PrismaScanRepository(prisma),
+        securityEvents: new PrismaSecurityEventRepository(prisma),
+        abuseReports: new PrismaAbuseReportRepository(prisma),
+        campaigns: new PrismaCampaignRepository(prisma),
+        audit: new PrismaAuditRepository(prisma),
+    };
+    const audit = new AuditLog(repos.audit, logger);
+
+    const publicUrl = new URL(env.PUBLIC_BASE_URL);
+    const scanner = new UrlScanner(
+        threatSources,
+        redirectResolver,
+        domainAge,
+        screenshotter,
+        repos.scans,
+        {
+            ownHost: publicUrl.hostname.toLowerCase(),
+            protectedDomains: env.PROTECTED_DOMAINS,
+            allowlist: env.SCAN_ALLOWLIST,
+            blocklist: env.SCAN_BLOCKLIST,
+            thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE },
+            resolveRedirects: env.RESOLVE_REDIRECTS,
+            cacheTtlMs: env.SCAN_CACHE_TTL_MINUTES * 60_000,
+            failMode: env.SCAN_FAIL_MODE,
+        },
+        logger,
+        audit,
+    );
+    const alerts = new SecurityAlerts(jobs, Boolean(env.SECURITY_WEBHOOK_URL), logger);
+    const protection = new ClickProtection(
+        scanner,
+        repos.securityEvents,
+        alerts,
+        derivedKey("ack"),
+        { enabled: env.CLICK_PROTECTION, timeoutMs: env.CLICK_SCAN_TIMEOUT_MS },
+        logger,
+        audit,
+    );
+    const safeLinks = new SafeLinks(derivedKey("safelink"), env.PUBLIC_BASE_URL, protection, [
+        ...env.REWRITE_SKIP_DOMAINS,
+        ...env.PROTECTED_DOMAINS,
+    ]);
+
+    const emitter = new WebhookEmitter(repos.webhooks, jobs);
+    const lifecycle = new LinkLifecycle(repos.links, emitter, alerts, audit);
+    const destinations = new DestinationGuard(scanner, env.PUBLIC_BASE_URL, logger);
+    const campaignTracker = new CampaignTracker(repos.campaigns, userAgents, alerts);
+
+    const useCases = {
+        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords),
+        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit),
+        configureWebhook: new ConfigureWebhookUseCase(repos.links, webhookPolicy),
+        resolveRedirect: new ResolveRedirectUseCase(
+            repos.links,
+            repos.clicks,
+            jobs,
+            geo,
+            userAgents,
+            ipPrivacy,
+            passwords,
+            lifecycle,
+            logger,
+            protection,
+        ),
+        processClick: new ProcessClickUseCase(repos.clicks, repos.links, geo, eventBus, emitter, logger),
+        getLinkStats: new GetLinkStatsUseCase(repos.links, repos.analytics, repos.webhooks),
+        trackConversion: new TrackConversionUseCase(repos.clicks, repos.links, repos.conversions, emitter),
+        deliverWebhook: new DeliverWebhookUseCase(repos.webhooks, repos.links, webhookPolicy, webhookTransport),
+        redeliverWebhook: new RedeliverWebhookUseCase(repos.webhooks, repos.links, jobs),
+        runMaintenance: new RunMaintenanceUseCase(
+            repos.links,
+            repos.clicks,
+            lifecycle,
+            jobs,
+            logger,
+            env.LINK_RESCAN_HOURS * 3_600_000,
+        ),
+        runAnchoring: new RunAnchoringUseCase(
+            repos.clicks,
+            repos.anchors,
+            registry,
+            logger,
+            { batchSize: env.ANCHOR_BATCH_SIZE },
+            repos.audit,
+        ),
+        getAuditProof: new GetAuditProofUseCase(repos.audit, repos.anchors, registry),
+        watchRegistry: registryMonitor
+            ? new WatchRegistryUseCase(
+                  registryMonitor,
+                  repos.anchors,
+                  state,
+                  alerts,
+                  logger,
+                  {
+                      trustedAnchorers: env.KLIO_TRUSTED_ANCHORERS,
+                      fromBlock: env.KLIO_REGISTRY_FROM_BLOCK,
+                      chunkSize: env.REGISTRY_LOG_CHUNK,
+                  },
+                  audit,
+              )
+            : null,
+        getClickProof: new GetClickProofUseCase(repos.clicks, repos.links, repos.anchors, registry),
+        verificationReport: new BuildVerificationReportUseCase(repos.clicks, repos.links, repos.anchors, registry),
+        verifyProof: new VerifyProofUseCase(registry),
+
+        scanLink: new ScanLinkUseCase(repos.links, scanner, lifecycle),
+        reportAbuse: new ReportAbuseUseCase(
+            repos.links,
+            repos.abuseReports,
+            lifecycle,
+            jobs,
+            alerts,
+            env.ABUSE_REPORT_THRESHOLD,
+            logger,
+            audit,
+        ),
+        resolveAbuse: new ResolveAbuseReportUseCase(repos.links, repos.abuseReports, lifecycle, audit),
+        deliverSecurityAlert: new DeliverSecurityAlertUseCase(
+            env.SECURITY_WEBHOOK_URL && env.SECURITY_WEBHOOK_SECRET
+                ? { url: env.SECURITY_WEBHOOK_URL, secret: env.SECURITY_WEBHOOK_SECRET }
+                : null,
+            webhookPolicy,
+            webhookTransport,
+        ),
+        rewriteEmail: new RewriteEmailUseCase(safeLinks),
+        checkMail: new CheckMailUseCase(
+            scanner,
+            safeLinks,
+            campaignTracker,
+            repos.scans,
+            mailer,
+            { from: env.MAIL_FROM ?? null, allowedDomains: env.checkMailDomains, ownOrigin: publicUrl.origin },
+            logger,
+        ),
+        campaigns: new CampaignAdmin(repos.campaigns, jobs, mailer != null && Boolean(env.MAIL_FROM), audit),
+        sendCampaignEmail: new SendCampaignEmailUseCase(repos.campaigns, mailer, env.PUBLIC_BASE_URL, logger),
+        campaignTracker,
+        /** Télécharge tous les flux de menaces ; une panne d'un flux n'empêche pas les autres. */
+        async syncThreatFeeds() {
+            const results: Record<string, number | string> = {};
+            for (const feed of feeds) {
+                try {
+                    results[feed.name] = (await feed.sync()).entries;
+                } catch (err) {
+                    results[feed.name] = err instanceof Error ? err.message : String(err);
+                    logger.error({ err, feed: feed.name }, "threat feed sync failed");
+                }
+            }
+            return results;
+        },
+    };
+
+    return {
+        env,
+        logger,
+        prisma,
+        redis,
+        bullmq,
+        jobs,
+        eventBus,
+        registry,
+        emitter,
+        repos,
+        scanner,
+        protection,
+        safeLinks,
+        ipPrivacy,
+        audit,
+        registryMonitor,
+        state,
+        feeds,
+        useCases,
+        async close() {
+            await bullmq?.close();
+            nodemailer?.close();
+            await prisma.$disconnect();
+            redisSubscriber.disconnect();
+            await redis.quit().catch(() => redis.disconnect());
+        },
+    };
+}
+
+export type Container = Awaited<ReturnType<typeof createContainer>>;
