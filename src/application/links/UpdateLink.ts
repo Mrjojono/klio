@@ -45,7 +45,7 @@ export class UpdateLinkUseCase {
             ...(input.targetUrl !== undefined ? [input.targetUrl] : []),
             ...(input.routing !== undefined ? routingUrls(input.routing) : []),
         ];
-        if (newUrls.length) await this.destinations.assertAllowed(newUrls);
+        if (newUrls.length) await this.destinations.assertAllowed(newUrls, existing.workspaceId);
 
         const patch: LinkPatch = {
             targetUrl: input.targetUrl,

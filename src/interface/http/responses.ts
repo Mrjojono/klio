@@ -448,6 +448,7 @@ export const AbuseReportPageResponse = Page(
     z.object({
         id: z.string(),
         linkId: z.string(),
+        linkCode: z.string().nullable().describe("Short code of the reported link (null if it was deleted)"),
         reason: z.enum(["phishing", "malware", "spam", "scam", "other"]),
         details: z.string().nullable(),
         status: z.enum(["OPEN", "DISMISSED", "ACTIONED"]),

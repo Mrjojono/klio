@@ -264,7 +264,13 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
         app.get(
             "/abuse-reports",
             { schema: { tags: ["security"], summary: "Abuse reports sent by visitors", querystring: AbuseReportsQuery, response: { 200: AbuseReportPageResponse } } },
-            async (req) => c.repos.abuseReports.list({ ...req.query, workspaceId: req.principal.workspaceId }),
+            async (req) => {
+                const page = await c.repos.abuseReports.list({ ...req.query, workspaceId: req.principal.workspaceId });
+                // Le code court rend le signalement lisible dans la console (une page = au plus 100 liens).
+                const codes = new Map<string, string | null>();
+                for (const id of new Set(page.items.map((r) => r.linkId))) codes.set(id, (await c.repos.links.findById(id))?.code ?? null);
+                return { ...page, items: page.items.map((r) => ({ ...r, linkCode: codes.get(r.linkId) ?? null })) };
+            },
         );
 
         app.post(

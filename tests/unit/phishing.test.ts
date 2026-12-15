@@ -192,6 +192,34 @@ describe("détection d'imitation de domaine", () => {
     });
 });
 
+describe("marques connues (sans PROTECTED_DOMAINS)", () => {
+    const t = { warn: 30, block: 70 };
+
+    it("bloque une marque connue citée sur un site jetable", () => {
+        const signals = analyzeUrl("http://paypal-secure-login.account-verify-update.xyz/signin", []);
+        expect(codes(signals)).toEqual(expect.arrayContaining(["brand_impersonation", "phishing_words", "risky_tld", "no_tls"]));
+        expect(assessRisk(signals, t).verdict).toBe("BLOCK");
+    });
+
+    it("avertit dès qu'une marque est citée hors de ses domaines", () => {
+        expect(assessRisk(analyzeHost("netflix-billing.com", []), t).verdict).toBe("WARN");
+        expect(codes(analyzeHost("login.microsoft.example.net", []))).toContain("brand_impersonation");
+    });
+
+    it("laisse passer les domaines officiels et les mots qui contiennent seulement la marque", () => {
+        expect(analyzeHost("www.paypal.com", [])).toEqual([]);
+        expect(analyzeHost("accounts.dhl.de", [])).toEqual([]);
+        expect(analyzeHost("paypalorama.com", [])).toEqual([]);
+        expect(analyzeHost("example.com", [])).toEqual([]);
+        expect(assessRisk(analyzeHost("account.example.com", []), t).verdict).toBe("ALLOW");
+    });
+
+    it("un domaine protégé du client prend le relais de la liste intégrée", () => {
+        expect(codes(analyzeHost("paypal-login.com", ["paypal.com"]))).not.toContain("brand_impersonation");
+        expect(codes(analyzeHost("paypal-login.com", ["paypal.com"]))).toContain("brand_in_domain");
+    });
+});
+
 describe("score de risque", () => {
     it("additionne, plafonne et applique les seuils", () => {
         const t = { warn: 30, block: 70 };

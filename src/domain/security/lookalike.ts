@@ -107,8 +107,84 @@ function compareWithBrand(label: string, suffix: string, subdomain: string, bran
     return null;
 }
 
-/** Indices d'imitation et de domaine suspect pour un nom d'hôte. */
-export function analyzeHost(hostname: string, protectedDomains: string[]): Signal[] {
+/**
+ * Marques très imitées par l'hameçonnage, détectées même sans PROTECTED_DOMAINS.
+ * Seulement des noms distinctifs : un mot courant (orange, free, apple…) déclencherait
+ * des faux positifs. Clé : le mot cherché ; valeur : les domaines officiels de la marque.
+ */
+export const KNOWN_BRANDS: Record<string, string[]> = {
+    paypal: ["paypal.com", "paypal.me", "paypalobjects.com"],
+    microsoft: ["microsoft.com", "microsoftonline.com", "live.com"],
+    office365: ["office.com", "microsoft.com"],
+    outlook: ["outlook.com", "live.com", "office.com"],
+    onedrive: ["onedrive.com", "live.com"],
+    sharepoint: ["sharepoint.com"],
+    netflix: ["netflix.com"],
+    facebook: ["facebook.com", "fb.com"],
+    instagram: ["instagram.com"],
+    whatsapp: ["whatsapp.com", "whatsapp.net"],
+    linkedin: ["linkedin.com"],
+    icloud: ["icloud.com", "apple.com"],
+    appleid: ["apple.com"],
+    gmail: ["gmail.com", "google.com"],
+    youtube: ["youtube.com", "youtu.be"],
+    dropbox: ["dropbox.com"],
+    docusign: ["docusign.com", "docusign.net"],
+    wetransfer: ["wetransfer.com"],
+    adobe: ["adobe.com"],
+    coinbase: ["coinbase.com"],
+    binance: ["binance.com"],
+    metamask: ["metamask.io"],
+    ebay: ["ebay.com", "ebay.fr"],
+    aliexpress: ["aliexpress.com"],
+    dhl: ["dhl.com", "dhl.de", "dhl.fr"],
+    fedex: ["fedex.com"],
+    laposte: ["laposte.fr", "laposte.net"],
+    colissimo: ["colissimo.fr", "laposte.fr"],
+    chronopost: ["chronopost.fr"],
+    ameli: ["ameli.fr"],
+    bnpparibas: ["bnpparibas", "bnpparibas.com", "mabanque.bnpparibas"],
+    creditagricole: ["credit-agricole.fr", "credit-agricole.com"],
+    societegenerale: ["societegenerale.fr", "societegenerale.com"],
+    labanquepostale: ["labanquepostale.fr"],
+    wellsfargo: ["wellsfargo.com"],
+    bankofamerica: ["bankofamerica.com"],
+};
+
+/** Mots typiques des pages piégées ; deux au moins dans un même hôte forment un indice. */
+const PHISHING_WORDS = new Set([
+    "login", "signin", "logon", "secure", "security", "verify", "verification", "account", "update",
+    "confirm", "unlock", "suspended", "billing", "wallet", "support", "password", "recovery", "authenticate",
+]);
+
+/** Extensions très utilisées pour des domaines jetables. */
+const RISKY_SUFFIXES = new Set(["xyz", "top", "icu", "click", "buzz", "rest", "cfd", "sbs", "zip", "mov", "tk", "ml", "ga", "cf", "gq", "monster", "cyou"]);
+
+/** Une marque connue citée dans l'hôte d'un autre site, plus les indices qui l'accompagnent. */
+function knownBrandSignals(host: string, registrable: string | undefined, suffix: string, skip: Set<string>): Signal[] {
+    const words = host.split(/[.-]/).filter(Boolean);
+    const signals: Signal[] = [];
+    for (const [word, official] of Object.entries(KNOWN_BRANDS)) {
+        if (!words.includes(word) || official.some((d) => skip.has(d))) continue;
+        if (registrable && official.includes(registrable)) continue;
+        signals.push({ source: SOURCE, code: "brand_impersonation", score: 40, detail: `mentions ${official[0]} on another site` });
+        break;
+    }
+    const found = new Set(words.filter((w) => PHISHING_WORDS.has(w)));
+    if (found.size >= 2) {
+        signals.push({ source: SOURCE, code: "phishing_words", score: 15, detail: `phishing words in the address: ${[...found].join(", ")}` });
+    }
+    if (RISKY_SUFFIXES.has(suffix)) {
+        signals.push({ source: SOURCE, code: "risky_tld", score: 10, detail: `.${suffix}, an extension often used for throwaway sites` });
+    }
+    return signals;
+}
+
+/**
+ * Indices d'imitation et de domaine suspect pour un nom d'hôte. `knownBrands` : ajoute la
+ * liste intégrée de marques (désactivé quand l'appelant les a déjà évaluées).
+ */
+export function analyzeHost(hostname: string, protectedDomains: string[], options: { knownBrands?: boolean } = {}): Signal[] {
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
     const parsed = parse(host, { allowPrivateDomains: true });
     if (parsed.isIp) {
@@ -147,6 +223,11 @@ export function analyzeHost(hostname: string, protectedDomains: string[]): Signa
             const signal = compareWithBrand(label, parsed.publicSuffix ?? "", subdomain, brand);
             if (signal) signals.push(signal);
         }
+    }
+
+    if (options.knownBrands !== false) {
+        const skip = new Set(protectedDomains.map((d) => d.toLowerCase()));
+        signals.push(...knownBrandSignals(host, registrable, (parsed.publicSuffix ?? "").toLowerCase(), skip));
     }
 
     if ((parsed.subdomain ?? "").split(".").filter(Boolean).length >= 4) {

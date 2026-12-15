@@ -61,7 +61,7 @@ export function applyPolicy(facts: ScanFacts, policy: SecurityPolicy, thresholds
     }
 
     if (policy.protectedDomains.length) {
-        for (const host of hosts) signals.push(...analyzeHost(host, policy.protectedDomains));
+        for (const host of hosts) signals.push(...analyzeHost(host, policy.protectedDomains, { knownBrands: false }));
     }
 
     // Liste blanche : la destination finale est de confiance, on ne garde que les preuves directes.

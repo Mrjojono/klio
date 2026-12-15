@@ -442,6 +442,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         // Ni empreinte d'IP ni contact du signaleur dans la console.
         expect(item).not.toHaveProperty("ipHash");
         expect(item).not.toHaveProperty("contact");
+        expect(item.linkCode).toBe("overview1");
 
         expect((await app.inject({ method: "GET", url: "/api/security/registry", headers: auth })).json() as unknown).toEqual({ configured: false });
         expect((await app.inject({ method: "GET", url: "/api/security/feeds", headers: auth })).statusCode).toBe(200);
@@ -549,6 +550,13 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(put.statusCode).toBe(200);
         expect(put.json()).toMatchObject({ inherited: false, blocklist: ["client-blocked.example"] });
         expect((await click("wsblock")).statusCode).toBe(403);
+        // … et refus dès la création ou la modification d'un lien vers ce domaine.
+        const refused = await app.inject({ method: "POST", url: "/api/links", headers: auth, payload: { targetUrl: "https://shop.client-blocked.example/x" } });
+        expect(refused.statusCode).toBe(422);
+        expect(refused.json().error.code).toBe("BLOCKED_DOMAIN");
+        await create({ targetUrl: "https://example.com/ok", alias: "wsfine" });
+        const moved = await app.inject({ method: "PATCH", url: "/api/links/wsfine", headers: auth, payload: { targetUrl: "https://client-blocked.example/" } });
+        expect(moved.statusCode).toBe(422);
 
         // MONITOR : le visiteur passe, l'événement est journalisé, le lien reste actif.
         await app.inject({ method: "PUT", url: policyUrl, headers: auth, payload: { mode: "MONITOR" } });
