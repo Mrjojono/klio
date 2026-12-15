@@ -1,3 +1,4 @@
+import type { Scope } from "../../domain/entities/Account";
 import type { CampaignStats, PhishingCampaign } from "../../domain/entities/Security";
 import { BusinessRuleError, NotFoundError } from "../../domain/errors";
 import type { ICampaignRepository, NewCampaignTarget, Page, PageQuery } from "../../domain/repositories";
@@ -36,7 +37,7 @@ export class CampaignAdmin {
         private readonly audit: AuditLog | null = null,
     ) {}
 
-    async create(input: CreateCampaignInput, now = new Date()): Promise<PhishingCampaign> {
+    async create(input: CreateCampaignInput, scope: Scope, now = new Date()): Promise<PhishingCampaign> {
         if (!input.html.includes("{{link}}") && !(input.text ?? "").includes("{{link}}")) {
             throw new BusinessRuleError("TEMPLATE_WITHOUT_LINK", "The template needs a {{link}} placeholder");
         }
@@ -47,6 +48,7 @@ export class CampaignAdmin {
             throw new BusinessRuleError("NOTICE_TOO_OLD", "The notice to employees is more than a year old: inform them again");
         }
         return this.campaigns.create({
+            workspaceId: scope.workspaceId,
             name: input.name,
             subject: input.subject,
             fromName: input.fromName,
@@ -60,17 +62,17 @@ export class CampaignAdmin {
         });
     }
 
-    async get(id: string): Promise<{ campaign: PhishingCampaign; stats: CampaignStats }> {
-        const campaign = await this.require(id);
+    async get(id: string, scope: Scope): Promise<{ campaign: PhishingCampaign; stats: CampaignStats }> {
+        const campaign = await this.require(id, scope);
         return { campaign, stats: await this.campaigns.stats(id) };
     }
 
-    list(query: PageQuery): Promise<Page<PhishingCampaign>> {
-        return this.campaigns.list(query);
+    list(query: PageQuery, scope: Scope): Promise<Page<PhishingCampaign>> {
+        return this.campaigns.list({ ...query, workspaceId: scope.workspaceId });
     }
 
-    async addTargets(id: string, targets: NewCampaignTarget[]): Promise<{ added: number }> {
-        const campaign = await this.require(id);
+    async addTargets(id: string, targets: NewCampaignTarget[], scope: Scope): Promise<{ added: number }> {
+        const campaign = await this.require(id, scope);
         if (campaign.status === "ENDED") throw new BusinessRuleError("CAMPAIGN_ENDED", "Campaign has ended");
         const cleaned = targets.map((t) => ({ ...t, email: t.email.trim().toLowerCase() }));
         const added = await this.campaigns.addTargets(id, cleaned);
@@ -79,17 +81,17 @@ export class CampaignAdmin {
         return { added };
     }
 
-    async listTargets(id: string, query: PageQuery) {
-        const campaign = await this.require(id);
+    async listTargets(id: string, query: PageQuery, scope: Scope) {
+        const campaign = await this.require(id, scope);
         if (campaign.anonymized) {
             throw new BusinessRuleError("CAMPAIGN_ANONYMIZED", "Individual results are not available for an anonymized campaign");
         }
         return this.campaigns.listTargets(id, query);
     }
 
-    async launch(id: string, now = new Date()): Promise<{ queued: number }> {
+    async launch(id: string, scope: Scope, now = new Date()): Promise<{ queued: number }> {
         if (!this.mailerConfigured) throw new BusinessRuleError("MAILER_NOT_CONFIGURED", "E-mail sending is not configured: set SMTP_URL and MAIL_FROM on the server");
-        const campaign = await this.require(id);
+        const campaign = await this.require(id, scope);
         if (campaign.status !== "DRAFT") throw new BusinessRuleError("CAMPAIGN_NOT_DRAFT", `Campaign is ${campaign.status}`);
         const { targets } = await this.campaigns.stats(id);
         if (targets === 0) throw new BusinessRuleError("CAMPAIGN_WITHOUT_TARGETS", "Add targets before launching");
@@ -98,7 +100,7 @@ export class CampaignAdmin {
         }
         const queued = await this.enqueueUnsent(id);
         // Trace opposable : qui a autorisé l'exercice et quand les employés ont été informés.
-        await this.audit?.record("campaign.launched", { type: "campaign", id }, {
+        await this.audit?.record("campaign.launched", { type: "campaign", id, workspaceId: campaign.workspaceId }, {
             name: campaign.name,
             authorizedBy: campaign.authorizedBy,
             employeesInformedAt: campaign.employeesInformedAt.toISOString(),
@@ -108,20 +110,20 @@ export class CampaignAdmin {
         return { queued };
     }
 
-    async end(id: string, now = new Date()): Promise<PhishingCampaign> {
-        await this.require(id);
+    async end(id: string, scope: Scope, now = new Date()): Promise<PhishingCampaign> {
+        await this.require(id, scope);
         const ended =
             (await this.campaigns.transition(id, "RUNNING", "ENDED", now)) ||
             (await this.campaigns.transition(id, "DRAFT", "ENDED", now));
         if (ended) {
             const { targets, sent, opened, clicked, reported } = await this.campaigns.stats(id);
-            await this.audit?.record("campaign.ended", { type: "campaign", id }, { targets, sent, opened, clicked, reported }, now);
+            await this.audit?.record("campaign.ended", { type: "campaign", id, workspaceId: scope.workspaceId }, { targets, sent, opened, clicked, reported }, now);
         }
-        return this.require(id);
+        return this.require(id, scope);
     }
 
-    async delete(id: string): Promise<void> {
-        await this.require(id);
+    async delete(id: string, scope: Scope): Promise<void> {
+        await this.require(id, scope);
         await this.campaigns.delete(id);
     }
 
@@ -131,9 +133,10 @@ export class CampaignAdmin {
         return ids.length;
     }
 
-    private async require(id: string): Promise<PhishingCampaign> {
+    /** Une campagne d'un autre workspace est introuvable. */
+    private async require(id: string, scope: Scope): Promise<PhishingCampaign> {
         const campaign = await this.campaigns.findById(id);
-        if (!campaign) throw new NotFoundError("Campaign");
+        if (!campaign || campaign.workspaceId !== scope.workspaceId) throw new NotFoundError("Campaign");
         return campaign;
     }
 }

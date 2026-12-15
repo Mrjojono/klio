@@ -12,6 +12,7 @@ import { resolveLink } from "../links/resolveLink";
 
 export type GetLinkStatsInput = {
     ref: string;
+    workspaceId: string;
     from?: Date;
     to?: Date;
     interval?: Interval;
@@ -61,18 +62,19 @@ export class GetLinkStatsUseCase {
     ) {}
 
     async execute(input: GetLinkStatsInput, now = new Date()) {
-        const link = await resolveLink(this.links, input.ref);
+        const link = await resolveLink(this.links, input.ref, { workspaceId: input.workspaceId });
 
         const { from, to, interval } = resolveRange(input.from ?? link.createdAt, input.to ?? now, input.interval);
         const range = { from, to, includeBots: input.includeBots ?? false };
         const limit = input.breakdownLimit ?? 10;
+        const scope = { linkId: link.id };
 
         const [summary, series, conversions, webhooks, ...breakdowns] = await Promise.all([
-            this.analytics.summary(link.id, range),
-            this.analytics.timeseries(link.id, range, interval),
-            this.analytics.conversions(link.id, range),
+            this.analytics.summary(scope, range),
+            this.analytics.timeseries(scope, range, interval),
+            this.analytics.conversions(scope, range),
             this.webhooks.statsByLink(link.id),
-            ...DIMENSIONS.map((d) => this.analytics.breakdown(link.id, range, d, limit)),
+            ...DIMENSIONS.map((d) => this.analytics.breakdown(scope, range, d, limit)),
         ]);
 
         const leads = conversions.filter((c) => c.type === "LEAD").reduce((n, c) => n + c.count, 0);

@@ -12,6 +12,7 @@ export class PrismaLinkRepository implements ILinkRepository {
             const row = await this.prisma.link.create({
                 data: {
                     id: link.id,
+                    workspaceId: link.workspaceId,
                     code: link.code,
                     createdAt: link.createdAt,
                     riskScore: link.riskScore,
@@ -54,6 +55,7 @@ export class PrismaLinkRepository implements ILinkRepository {
 
     async list(query: LinkListQuery): Promise<Page<Link>> {
         const where: Prisma.LinkWhereInput = {
+            workspaceId: query.workspaceId,
             status: query.status,
             tags: query.tag ? { has: query.tag } : undefined,
             OR: query.search

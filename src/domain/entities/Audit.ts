@@ -8,13 +8,15 @@ export const AUDIT_KINDS = [
     "campaign.launched",
     "campaign.ended",
     "registry.alert",
+    "policy.changed",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 
-export type AuditSubjectType = "scan" | "security_event" | "link" | "abuse_report" | "campaign" | "registry";
+export type AuditSubjectType = "scan" | "security_event" | "link" | "abuse_report" | "campaign" | "registry" | "workspace";
 
 export type AuditEntry = {
     id: string;
+    workspaceId: string | null;
     kind: AuditKind;
     subjectType: AuditSubjectType;
     subjectId: string;

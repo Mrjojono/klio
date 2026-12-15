@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import type { Scope } from "../../domain/entities/Account";
+import type { SecurityMode } from "../../domain/security/policy";
 import { Link, LinkStatus } from "../../domain/entities/Link";
 import { BusinessRuleError, ConflictError } from "../../domain/errors";
 import type { ILinkRepository } from "../../domain/repositories";
@@ -20,6 +22,7 @@ export type CreateLinkInput = {
     routing?: RoutingConfig | null;
     trackConversions?: boolean;
     publicStats?: boolean;
+    securityMode?: SecurityMode | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     webhookUrl?: string | null;
@@ -47,7 +50,7 @@ export class CreateLinkUseCase {
         private readonly passwords: IPasswordHasher,
     ) {}
 
-    async execute(input: CreateLinkInput, now = new Date()): Promise<CreateLinkResult> {
+    async execute(input: CreateLinkInput, scope: Scope, now = new Date()): Promise<CreateLinkResult> {
         if (input.alias !== undefined) {
             if (!ALIAS_PATTERN.test(input.alias)) {
                 throw new BusinessRuleError("INVALID_ALIAS", "Alias must match [A-Za-z0-9_-]{3,64}");
@@ -76,6 +79,7 @@ export class CreateLinkUseCase {
 
         const base = {
             id: randomUUID(),
+            workspaceId: scope.workspaceId,
             targetUrl,
             title: input.title ?? null,
             description: input.description ?? null,
@@ -85,6 +89,7 @@ export class CreateLinkUseCase {
             routing,
             trackConversions: input.trackConversions ?? false,
             publicStats: input.publicStats ?? false,
+            securityMode: input.securityMode ?? null,
             expiresAt: input.expiresAt ?? null,
             maxClicks: input.maxClicks ?? null,
             clickCount: 0,

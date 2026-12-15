@@ -1,5 +1,6 @@
 import type { UnavailableReason } from "../errors";
 import type { RoutingConfig } from "../routing";
+import type { SecurityMode } from "../security/policy";
 
 export enum LinkStatus {
     ACTIVE = "ACTIVE",
@@ -11,6 +12,8 @@ export enum LinkStatus {
 
 export type LinkProps = {
     id: string;
+    /** Workspace propriétaire (ADR-005). Ne change jamais. */
+    workspaceId: string;
     code: string;
     targetUrl: string;
     title: string | null;
@@ -21,6 +24,8 @@ export type LinkProps = {
     routing: RoutingConfig | null;
     trackConversions: boolean;
     publicStats: boolean;
+    /** Surcharge du mode de sécurité du workspace ; null : celui du workspace (ADR-007). */
+    securityMode: SecurityMode | null;
     expiresAt: Date | null;
     maxClicks: number | null;
     clickCount: number;
@@ -37,11 +42,12 @@ export type LinkProps = {
 
 /** Champs modifiables après création (le code et le compteur ne le sont pas). */
 export type LinkPatch = Partial<
-    Omit<LinkProps, "id" | "code" | "clickCount" | "lastScanAt" | "riskScore" | "createdAt" | "updatedAt">
+    Omit<LinkProps, "id" | "workspaceId" | "code" | "clickCount" | "lastScanAt" | "riskScore" | "createdAt" | "updatedAt">
 >;
 
 export class Link {
     readonly id: string;
+    readonly workspaceId: string;
     readonly code: string;
     readonly targetUrl: string;
     readonly title: string | null;
@@ -52,6 +58,7 @@ export class Link {
     readonly routing: RoutingConfig | null;
     readonly trackConversions: boolean;
     readonly publicStats: boolean;
+    readonly securityMode: SecurityMode | null;
     readonly expiresAt: Date | null;
     readonly maxClicks: number | null;
     readonly clickCount: number;
@@ -67,6 +74,7 @@ export class Link {
 
     constructor(props: LinkProps) {
         this.id = props.id;
+        this.workspaceId = props.workspaceId;
         this.code = props.code;
         this.targetUrl = props.targetUrl;
         this.title = props.title;
@@ -77,6 +85,7 @@ export class Link {
         this.routing = props.routing;
         this.trackConversions = props.trackConversions;
         this.publicStats = props.publicStats;
+        this.securityMode = props.securityMode;
         this.expiresAt = props.expiresAt;
         this.maxClicks = props.maxClicks;
         this.clickCount = props.clickCount;

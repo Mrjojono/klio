@@ -21,7 +21,8 @@ export class AuditLog {
     /** Ne lève jamais : un échec d'écriture du journal ne doit pas bloquer la décision. */
     async record(
         kind: AuditKind,
-        subject: { type: AuditSubjectType; id: string },
+        /** workspaceId : null pour la plateforme (contrat, analyses d'URL). Hors empreinte. */
+        subject: { type: AuditSubjectType; id: string; workspaceId: string | null },
         payload: Record<string, unknown>,
         occurredAt = new Date(),
     ): Promise<AuditEntry | null> {
@@ -30,6 +31,7 @@ export class AuditLog {
             const stored = JSON.parse(canonicalJson(payload)) as Record<string, unknown>;
             return await this.repo.append({
                 id: randomUUID(),
+                workspaceId: subject.workspaceId,
                 kind,
                 subjectType: subject.type,
                 subjectId: subject.id,

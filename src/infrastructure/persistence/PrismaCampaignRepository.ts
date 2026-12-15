@@ -26,8 +26,9 @@ export class PrismaCampaignRepository implements ICampaignRepository {
         return row ? toCampaign(row) : null;
     }
 
-    async list(query: PageQuery): Promise<Page<PhishingCampaign>> {
+    async list(query: PageQuery & { workspaceId: string }): Promise<Page<PhishingCampaign>> {
         const rows = await this.prisma.phishingCampaign.findMany({
+            where: { workspaceId: query.workspaceId },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),

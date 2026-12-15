@@ -17,7 +17,7 @@ export class LinkLifecycle {
     async block(link: Link, reason: string, details: Record<string, unknown> = {}, now = new Date()): Promise<boolean> {
         if (!(await this.links.block(link.id, reason, now))) return false;
         const data = { reason, code: link.code, targetUrl: link.targetUrl, ...details };
-        await this.audit?.record("link.blocked", { type: "link", id: link.id }, data, now);
+        await this.audit?.record("link.blocked", { type: "link", id: link.id, workspaceId: link.workspaceId }, data, now);
         await this.webhooks.emit(link, "link.blocked", data);
         await this.alerts?.emit("link.blocked", { linkId: link.id, ...data });
         return true;

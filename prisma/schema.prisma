@@ -7,8 +7,123 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// --- Comptes et workspaces (ADR-005) -------------------------------------------------
+
+model User {
+  id             String    @id @default(uuid())
+  /// En minuscules.
+  email          String    @unique
+  name           String
+  passwordHash   String
+  /// Accès plateforme : flux, ancrage, contrat, tous les workspaces.
+  superAdmin     Boolean   @default(false)
+  /// Incrémenté au changement de mot de passe : invalide les sessions ouvertes.
+  sessionVersion Int       @default(0)
+  createdAt      DateTime  @default(now())
+  lastLoginAt    DateTime?
+
+  memberships Membership[]
+}
+
+model Workspace {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+
+  memberships  Membership[]
+  apiKeys      ApiKey[]
+  invitations  Invitation[]
+  links          Link[]
+  campaigns      PhishingCampaign[]
+  auditEntries   AuditEntry[]
+  securityPolicy SecurityPolicy?
+}
+
+/// Niveau de protection des destinations (ADR-007).
+enum SecurityMode {
+  OFF
+  MONITOR
+  PROTECT
+  STRICT
+}
+
+/// Politique de sécurité d'un workspace. Sans ligne : réglage par défaut du serveur (CLICK_PROTECTION).
+model SecurityPolicy {
+  workspaceId      String       @id
+  mode             SecurityMode
+  protectedDomains String[]     @default([])
+  allowlist        String[]     @default([])
+  blocklist        String[]     @default([])
+  updatedAt        DateTime     @default(now()) @updatedAt
+  updatedByUserId  String?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+enum WorkspaceRole {
+  VIEWER
+  MEMBER
+  ADMIN
+  OWNER
+}
+
+model Membership {
+  id          String        @id @default(uuid())
+  userId      String
+  workspaceId String
+  role        WorkspaceRole
+  createdAt   DateTime      @default(now())
+
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, workspaceId])
+  @@index([workspaceId])
+}
+
+/// Clé d'API d'un workspace. Seule l'empreinte SHA-256 est stockée ; la clé est affichée une fois.
+model ApiKey {
+  id              String        @id @default(uuid())
+  workspaceId     String
+  name            String
+  /// Début de la clé, pour la reconnaître dans la console (klio_ab12…).
+  prefix          String
+  keyHash         String        @unique
+  role            WorkspaceRole
+  createdByUserId String?
+  createdAt       DateTime      @default(now())
+  lastUsedAt      DateTime?
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+/// Invitation à rejoindre un workspace. Seule l'empreinte du jeton est stockée.
+model Invitation {
+  id              String        @id @default(uuid())
+  workspaceId     String
+  email           String
+  role            WorkspaceRole
+  tokenHash       String        @unique
+  invitedByUserId String?
+  createdAt       DateTime      @default(now())
+  expiresAt       DateTime
+  acceptedAt      DateTime?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+}
+
+// --- Liens ------------------------------------------------------------------------------
+
 model Link {
   id               String     @id @default(uuid())
+  workspaceId      String
   code             String     @unique
   targetUrl        String
   title            String?
@@ -31,18 +146,22 @@ model Link {
   /// Raison du blocage de sécurité (statut BLOCKED).
   blockedReason    String?
   blockedAt        DateTime?
+  /// Surcharge du mode de sécurité du workspace pour ce lien (null : celui du workspace).
+  securityMode     SecurityMode?
   /// Dernière analyse de la destination (revérification périodique).
   lastScanAt       DateTime?
   riskScore        Int?
   createdAt        DateTime   @default(now())
   updatedAt        DateTime   @default(now()) @updatedAt
 
+  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   clicks         ClickEvent[]
   webhooks       WebhookDelivery[]
   conversions    Conversion[]
   abuseReports   AbuseReport[]
   securityEvents SecurityEvent[]
 
+  @@index([workspaceId, createdAt])
   @@index([status, expiresAt])
   @@index([createdAt])
   @@index([status, lastScanAt])
@@ -275,6 +394,7 @@ model AbuseReport {
 /// Campagne de sensibilisation au phishing (exercice autorisé et annoncé).
 model PhishingCampaign {
   id                  String         @id @default(uuid())
+  workspaceId         String
   name                String
   status              CampaignStatus @default(DRAFT)
   subject             String
@@ -292,8 +412,10 @@ model PhishingCampaign {
   launchedAt          DateTime?
   endedAt             DateTime?
 
-  targets CampaignTarget[]
+  workspace Workspace        @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  targets   CampaignTarget[]
 
+  @@index([workspaceId, createdAt])
   @@index([createdAt])
 }
 
@@ -329,6 +451,8 @@ enum SecurityAction {
   WARNED
   BYPASSED
   BLOCKED
+  /// Mode MONITOR : verdict défavorable journalisé, visiteur non arrêté.
+  MONITORED
 }
 
 enum AbuseStatus {
@@ -347,6 +471,8 @@ enum CampaignStatus {
 /// La chaîne ne reçoit que la racine : aucune URL ni donnée personnelle n'y est publiée.
 model AuditEntry {
   id            String   @id @default(uuid())
+  /// Workspace concerné ; null pour les événements de plateforme (contrat, flux). Hors empreinte.
+  workspaceId   String?
   /// scan.completed, security.decision, link.blocked, link.unblocked, abuse.reported…
   kind          String
   subjectType   String
@@ -360,8 +486,10 @@ model AuditEntry {
   leafHash      String?
   createdAt     DateTime @default(now())
 
-  anchor Anchor? @relation(fields: [anchorId], references: [id], onDelete: SetNull)
+  anchor    Anchor?    @relation(fields: [anchorId], references: [id], onDelete: SetNull)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
 
+  @@index([workspaceId, occurredAt])
   @@index([subjectType, subjectId, occurredAt])
   @@index([kind, occurredAt])
   @@index([anchorId, occurredAt])

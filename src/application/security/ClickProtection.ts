@@ -12,6 +12,8 @@ const ACK_TTL_MS = 15 * 60_000;
 export type ProtectionContext = {
     source: "link" | "safelink";
     linkId: string | null;
+    /** Workspace du lien ; null pour les liens protégés d'e-mail. */
+    workspaceId: string | null;
     ipHash: string | null;
     userAgent: string | null;
 };
@@ -29,6 +31,7 @@ export class ClickProtection {
         private readonly options: { enabled: boolean; timeoutMs: number },
         private readonly logger: Logger,
         private readonly audit: AuditLog | null = null,
+        private readonly onDecision: ((action: NewSecurityEvent["action"]) => void) | null = null,
     ) {}
 
     get enabled(): boolean {
@@ -36,8 +39,9 @@ export class ClickProtection {
     }
 
     /** null : protection désactivée, ou analyse en échec (on laisse passer, journalisé). */
-    async assess(url: string, trigger: "click" | "safelink" = "click"): Promise<UrlScan | null> {
-        if (!this.options.enabled) return null;
+    async assess(url: string, trigger: "click" | "safelink" = "click", force = false): Promise<UrlScan | null> {
+        // `force` : la politique du workspace a déjà décidé d'analyser (ADR-007).
+        if (!this.options.enabled && !force) return null;
         try {
             return await this.scanner.scan(url, { trigger, timeoutMs: this.options.timeoutMs, useCache: true });
         } catch (err) {
@@ -73,6 +77,7 @@ export class ClickProtection {
         action: NewSecurityEvent["action"],
         scan: UrlScan,
     ): Promise<void> {
+        this.onDecision?.(action);
         try {
             const event = await this.events.create({
                 source: ctx.source,
@@ -87,7 +92,7 @@ export class ClickProtection {
             });
             await this.audit?.record(
                 "security.decision",
-                { type: "security_event", id: event.id },
+                { type: "security_event", id: event.id, workspaceId: ctx.workspaceId },
                 { source: ctx.source, linkId: ctx.linkId, url, action, score: scan.score, scanId: scan.id },
                 event.createdAt,
             );

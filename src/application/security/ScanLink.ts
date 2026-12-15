@@ -1,3 +1,6 @@
+import { enforces } from "../../domain/security/policy";
+import type { SecurityPolicies } from "./SecurityPolicies";
+import type { Scope } from "../../domain/entities/Account";
 import type { Link } from "../../domain/entities/Link";
 import { LinkStatus } from "../../domain/entities/Link";
 import type { UrlScan } from "../../domain/entities/Security";
@@ -17,10 +20,11 @@ export class ScanLinkUseCase {
         private readonly links: ILinkRepository,
         private readonly scanner: UrlAssessor,
         private readonly lifecycle: LinkLifecycle,
+        private readonly policies: SecurityPolicies | null = null,
     ) {}
 
-    async execute(ref: string, reason: string, now = new Date()): Promise<LinkScanResult> {
-        const link = await resolveLink(this.links, ref);
+    async execute(ref: string, reason: string, scope?: Scope, now = new Date()): Promise<LinkScanResult> {
+        const link = await resolveLink(this.links, ref, scope);
         const urls = [...new Set([link.targetUrl, ...routingUrls(link.routing)])];
         const scans: UrlScan[] = [];
         for (const url of urls) {
@@ -33,12 +37,15 @@ export class ScanLinkUseCase {
                 }),
             );
         }
+        // Politique du workspace : listes du client ; OFF et MONITOR ne bloquent jamais.
+        const policy = this.policies ? await this.policies.forLink(link) : null;
+        if (policy) scans.splice(0, scans.length, ...scans.map((sc) => this.policies!.adjust(sc, policy)));
         const riskScore = Math.max(0, ...scans.map((s) => s.score));
         await this.links.markScanned(link.id, riskScore, now);
 
         const dangerous = scans.find((s) => s.verdict === "BLOCK");
         let blocked = link.status === LinkStatus.BLOCKED;
-        if (dangerous && link.status === LinkStatus.ACTIVE) {
+        if (dangerous && link.status === LinkStatus.ACTIVE && (!policy || enforces(policy.mode))) {
             blocked = await this.lifecycle.block(
                 link,
                 reason === "abuse_report" ? "abuse_report_confirmed" : "dangerous_destination",

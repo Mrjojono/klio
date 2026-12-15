@@ -65,7 +65,7 @@ export class SafeLinks {
         now = new Date(),
     ): Promise<SafeLinkOutcome> {
         const scan = await this.protection.assess(url, "safelink");
-        const context = { source: "safelink" as const, linkId: null, ...ctx };
+        const context = { source: "safelink" as const, linkId: null, workspaceId: null, ...ctx };
         if (!scan || scan.verdict === "ALLOW") return { kind: "redirect", url };
 
         if (scan.verdict === "BLOCK") {

@@ -7,6 +7,7 @@ import { ResolveRedirectUseCase } from "../../src/application/redirect/ResolveRe
 import { fillGaps } from "../../src/application/stats/GetLinkStats";
 import { DeliverWebhookUseCase } from "../../src/application/webhooks/DeliverWebhook";
 import { WebhookEmitter } from "../../src/application/webhooks/WebhookEmitter";
+import { DEFAULT_WORKSPACE_ID } from "../../src/domain/entities/Account";
 import { LinkStatus } from "../../src/domain/entities/Link";
 import { DeliveryStatus } from "../../src/domain/entities/WebhookDelivery";
 import { BusinessRuleError, LinkUnavailableError } from "../../src/domain/errors";
@@ -28,6 +29,8 @@ import {
     RecordingJobs,
     silentLogger,
 } from "../helpers/fakes";
+
+const scope = { workspaceId: DEFAULT_WORKSPACE_ID };
 
 const allowAll: IWebhookUrlPolicy = { assertAllowed: async () => {} };
 const passwords = new ScryptPasswordHasher();
@@ -98,8 +101,9 @@ describe("CreateLinkUseCase", () => {
         const { link, generatedWebhookSecret } = await uc.execute({
             targetUrl: "https://example.com",
             webhookUrl: "https://hooks.example.com",
-        });
+        }, scope);
         expect(link.code).toHaveLength(8);
+        expect(link.workspaceId).toBe(scope.workspaceId);
         expect(link.maxClicks).toBeNull();
         expect(generatedWebhookSecret).toStartWith("whsec_");
         expect(link.webhookSecret).toBe(generatedWebhookSecret!);
@@ -108,10 +112,10 @@ describe("CreateLinkUseCase", () => {
     it("refuse les alias réservés, les boucles et les URL dangereuses", async () => {
         const unsafe = new FakeScanner({ "https://evil.com": ["BLOCK", 100] });
         const uc = new CreateLinkUseCase(new InMemoryLinks(), guard(), allowAll, passwords);
-        await expect(uc.execute({ targetUrl: "https://e.com", alias: "api" })).rejects.toBeInstanceOf(BusinessRuleError);
-        await expect(uc.execute({ targetUrl: "https://klio.test/abc" })).rejects.toBeInstanceOf(BusinessRuleError);
+        await expect(uc.execute({ targetUrl: "https://e.com", alias: "api" }, scope)).rejects.toBeInstanceOf(BusinessRuleError);
+        await expect(uc.execute({ targetUrl: "https://klio.test/abc" }, scope)).rejects.toBeInstanceOf(BusinessRuleError);
         const unsafeUc = new CreateLinkUseCase(new InMemoryLinks(), guard(unsafe), allowAll, passwords);
-        await expect(unsafeUc.execute({ targetUrl: "https://evil.com" })).rejects.toMatchObject({ code: "UNSAFE_URL" });
+        await expect(unsafeUc.execute({ targetUrl: "https://evil.com" }, scope)).rejects.toMatchObject({ code: "UNSAFE_URL" });
     });
 });
 

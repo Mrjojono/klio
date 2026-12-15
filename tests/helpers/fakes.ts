@@ -2,11 +2,26 @@ import type { UrlAssessor } from "../../src/application/security/UrlScanner";
 import type { ClickEvent, NewClickEvent } from "../../src/domain/entities/ClickEvent";
 import type { UrlScan } from "../../src/domain/entities/Security";
 import type { Verdict } from "../../src/domain/security/risk";
+import {
+    DEFAULT_WORKSPACE_ID,
+    type ApiKey,
+    type Invitation,
+    type MemberView,
+    type Membership,
+    type User,
+    type Workspace,
+    type WorkspaceRole,
+    type WorkspaceWithRole,
+} from "../../src/domain/entities/Account";
 import { Link, LinkStatus, type LinkProps } from "../../src/domain/entities/Link";
 import { DeliveryStatus, type WebhookDelivery } from "../../src/domain/entities/WebhookDelivery";
 import { ConflictError } from "../../src/domain/errors";
 import type {
     CountedClickResult,
+    IAccountRepository,
+    NewApiKey,
+    NewInvitation,
+    NewUser,
     ILinkRepository,
     IWebhookRepository,
     NewWebhookDelivery,
@@ -19,6 +34,7 @@ export function makeLink(overrides: Partial<LinkProps> = {}): Link {
     const now = new Date("2026-01-01T00:00:00Z");
     return new Link({
         id: crypto.randomUUID(),
+        workspaceId: DEFAULT_WORKSPACE_ID,
         code: "abc12345",
         targetUrl: "https://example.com/",
         title: null,
@@ -29,6 +45,7 @@ export function makeLink(overrides: Partial<LinkProps> = {}): Link {
         routing: null,
         trackConversions: false,
         publicStats: false,
+        securityMode: null,
         expiresAt: null,
         maxClicks: null,
         clickCount: 0,
@@ -191,5 +208,142 @@ export class InMemoryWebhooks implements IWebhookRepository {
     }
     async statsByLink() {
         return { total: 0, delivered: 0, failed: 0, pending: 0, lastDeliveryAt: null };
+    }
+    async listByWorkspace() {
+        return { items: [...this.rows.values()].map((d) => ({ ...d, linkCode: "" })), nextCursor: null };
+    }
+    async reliability(_workspaceId: string, since: Date) {
+        return { since, total: 0, delivered: 0, failed: 0, pending: 0, successRate: null, avgAttempts: null, lastFailureAt: null, failingLinks: [] };
+    }
+    async failedIds(_workspaceId: string, ids: string[] | null, limit: number) {
+        return [...this.rows.values()]
+            .filter((d) => d.status === DeliveryStatus.FAILED && (!ids || ids.includes(d.id)))
+            .slice(0, limit)
+            .map((d) => d.id);
+    }
+}
+
+/** Dépôt de comptes en mémoire : assez pour tester l'authentification et les rôles. */
+export class InMemoryAccounts implements IAccountRepository {
+    users = new Map<string, User>();
+    workspaces = new Map<string, Workspace>();
+    memberships: Membership[] = [];
+    keys: ApiKey[] = [];
+    invites: Invitation[] = [];
+
+    constructor() {
+        this.workspaces.set(DEFAULT_WORKSPACE_ID, { id: DEFAULT_WORKSPACE_ID, name: "Default", slug: "default", createdAt: new Date() });
+    }
+
+    async countUsers() {
+        return this.users.size;
+    }
+    async findUserById(id: string) {
+        return this.users.get(id) ?? null;
+    }
+    async findUserByEmail(email: string) {
+        return [...this.users.values()].find((u) => u.email === email.toLowerCase()) ?? null;
+    }
+    async createUser(u: NewUser) {
+        if (await this.findUserByEmail(u.email)) throw new ConflictError("EMAIL_TAKEN", "taken");
+        const user: User = { ...u, email: u.email.toLowerCase(), id: crypto.randomUUID(), sessionVersion: 0, createdAt: new Date(), lastLoginAt: null };
+        this.users.set(user.id, user);
+        return user;
+    }
+    async updatePassword(userId: string, passwordHash: string) {
+        const user = { ...this.users.get(userId)!, passwordHash };
+        user.sessionVersion++;
+        this.users.set(userId, user);
+        return user;
+    }
+    async touchLogin() {}
+    async findWorkspace(ref: string) {
+        return [...this.workspaces.values()].find((w) => w.id === ref || w.slug === ref) ?? null;
+    }
+    async createWorkspace(name: string, ownerUserId: string | null) {
+        const ws: Workspace = { id: crypto.randomUUID(), name, slug: `${name.toLowerCase()}-${this.workspaces.size}`, createdAt: new Date() };
+        this.workspaces.set(ws.id, ws);
+        if (ownerUserId) await this.upsertMembership(ownerUserId, ws.id, "OWNER");
+        return ws;
+    }
+    async renameWorkspace(id: string, name: string) {
+        const ws = { ...this.workspaces.get(id)!, name };
+        this.workspaces.set(id, ws);
+        return ws;
+    }
+    async deleteWorkspace(id: string) {
+        this.workspaces.delete(id);
+        this.memberships = this.memberships.filter((m) => m.workspaceId !== id);
+    }
+    async listWorkspaces() {
+        return { items: [...this.workspaces.values()], nextCursor: null };
+    }
+    async workspacesOf(userId: string): Promise<WorkspaceWithRole[]> {
+        return this.memberships.filter((m) => m.userId === userId).map((m) => ({ ...this.workspaces.get(m.workspaceId)!, role: m.role }));
+    }
+    async findMembership(userId: string, workspaceId: string) {
+        return this.memberships.find((m) => m.userId === userId && m.workspaceId === workspaceId) ?? null;
+    }
+    async listMembers(workspaceId: string): Promise<MemberView[]> {
+        return this.memberships
+            .filter((m) => m.workspaceId === workspaceId)
+            .map((m) => ({ ...m, email: this.users.get(m.userId)!.email, name: this.users.get(m.userId)!.name }));
+    }
+    async upsertMembership(userId: string, workspaceId: string, role: WorkspaceRole) {
+        const existing = await this.findMembership(userId, workspaceId);
+        if (existing) {
+            existing.role = role;
+            return existing;
+        }
+        const m: Membership = { id: crypto.randomUUID(), userId, workspaceId, role, createdAt: new Date() };
+        this.memberships.push(m);
+        return m;
+    }
+    async removeMembership(userId: string, workspaceId: string) {
+        this.memberships = this.memberships.filter((m) => !(m.userId === userId && m.workspaceId === workspaceId));
+    }
+    async countOwners(workspaceId: string) {
+        return this.memberships.filter((m) => m.workspaceId === workspaceId && m.role === "OWNER").length;
+    }
+    async createApiKey(k: NewApiKey) {
+        const key: ApiKey = { ...k, id: crypto.randomUUID(), createdAt: new Date(), lastUsedAt: null, revokedAt: null };
+        this.keys.push(key);
+        return key;
+    }
+    async findApiKeyByHash(hash: string) {
+        return this.keys.find((k) => k.keyHash === hash) ?? null;
+    }
+    async listApiKeys(workspaceId: string) {
+        return this.keys.filter((k) => k.workspaceId === workspaceId);
+    }
+    async revokeApiKey(id: string, workspaceId: string, at: Date) {
+        const key = this.keys.find((k) => k.id === id && k.workspaceId === workspaceId && !k.revokedAt);
+        if (key) key.revokedAt = at;
+        return Boolean(key);
+    }
+    async touchApiKey(id: string, at: Date) {
+        const key = this.keys.find((k) => k.id === id);
+        if (key) key.lastUsedAt = at;
+    }
+    async createInvitation(i: NewInvitation) {
+        const inv: Invitation = { ...i, email: i.email.toLowerCase(), id: crypto.randomUUID(), createdAt: new Date(), acceptedAt: null };
+        this.invites.push(inv);
+        return inv;
+    }
+    async findInvitationByHash(hash: string) {
+        return this.invites.find((i) => i.tokenHash === hash) ?? null;
+    }
+    async listInvitations(workspaceId: string) {
+        return this.invites.filter((i) => i.workspaceId === workspaceId && !i.acceptedAt);
+    }
+    async deleteInvitation(id: string, workspaceId: string) {
+        const before = this.invites.length;
+        this.invites = this.invites.filter((i) => !(i.id === id && i.workspaceId === workspaceId));
+        return this.invites.length < before;
+    }
+    async acceptInvitation(id: string, at: Date) {
+        const inv = this.invites.find((i) => i.id === id && !i.acceptedAt);
+        if (inv) inv.acceptedAt = at;
+        return Boolean(inv);
     }
 }

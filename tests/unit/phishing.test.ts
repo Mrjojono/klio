@@ -1,3 +1,4 @@
+import { DEFAULT_WORKSPACE_ID } from "../../src/domain/entities/Account";
 import { describe, expect, it } from "bun:test";
 import { canonicalJson, computeAuditLeaf, payloadDigest } from "../../src/shared/auditLeaf";
 import { CampaignAdmin, renderTemplate } from "../../src/application/campaigns/Campaigns";
@@ -77,7 +78,7 @@ class InMemoryEvents implements ISecurityEventRepository {
         return { items: this.rows, nextCursor: null };
     }
     async summary(since: Date) {
-        return { since, byAction: { ALLOWED: 0, WARNED: 0, BYPASSED: 0, BLOCKED: 0 }, topBlockedHosts: [] };
+        return { since, byAction: { ALLOWED: 0, WARNED: 0, BYPASSED: 0, BLOCKED: 0, MONITORED: 0 }, topBlockedHosts: [] };
     }
 }
 
@@ -556,10 +557,10 @@ describe("campagnes de sensibilisation", () => {
     };
 
     it("exige un lien et des employés informés au préalable", async () => {
-        await expect(admin.create({ ...valid, html: "<p>pas de lien</p>" })).rejects.toMatchObject({
+        await expect(admin.create({ ...valid, html: "<p>pas de lien</p>" }, { workspaceId: DEFAULT_WORKSPACE_ID })).rejects.toMatchObject({
             code: "TEMPLATE_WITHOUT_LINK",
         });
-        await expect(admin.create({ ...valid, employeesInformedAt: new Date(Date.now() + 86_400_000) })).rejects.toBeInstanceOf(
+        await expect(admin.create({ ...valid, employeesInformedAt: new Date(Date.now() + 86_400_000) }, { workspaceId: DEFAULT_WORKSPACE_ID })).rejects.toBeInstanceOf(
             BusinessRuleError,
         );
     });

@@ -29,9 +29,15 @@ export class PrismaAuditRepository implements IAuditRepository {
         return row ? toEntry(row) : null;
     }
 
-    async list(query: PageQuery & { kind?: AuditKind; subjectId?: string }): Promise<Page<AuditEntry>> {
+    async list(
+        query: PageQuery & { kind?: AuditKind; subjectId?: string; workspaceId: string; includePlatform?: boolean },
+    ): Promise<Page<AuditEntry>> {
         const rows = await this.prisma.auditEntry.findMany({
-            where: { kind: query.kind, subjectId: query.subjectId },
+            where: {
+                kind: query.kind,
+                subjectId: query.subjectId,
+                OR: [{ workspaceId: query.workspaceId }, ...(query.includePlatform ? [{ workspaceId: null }] : [])],
+            },
             orderBy: [{ occurredAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),

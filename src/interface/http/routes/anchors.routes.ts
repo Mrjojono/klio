@@ -22,7 +22,7 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
 
         app.post(
             "/anchors/run",
-            { schema: { tags, summary: "Run an anchoring batch now (otherwise: ANCHOR_CRON)", response: { 202: QueuedResponse } } },
+            { schema: { tags, summary: "Run an anchoring batch now (otherwise: ANCHOR_CRON)", response: { 202: QueuedResponse } }, config: { platform: true } },
             async (_req, reply) => {
                 await c.jobs.enqueue("anchor.run", { trigger: "manual" });
                 return reply.code(202).send({ queued: true as const });
@@ -40,7 +40,11 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => {
-                const page = await c.repos.audit.list(req.query);
+                const page = await c.repos.audit.list({
+                    ...req.query,
+                    workspaceId: req.principal.workspaceId,
+                    includePlatform: req.principal.superAdmin,
+                });
                 return {
                     items: page.items.map((e) => ({
                         id: e.id,
@@ -68,13 +72,16 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
                     response: { 200: AuditProofResponse },
                 },
             },
-            async (req) => c.useCases.getAuditProof.execute(req.params.id),
+            async (req) => c.useCases.getAuditProof.execute(req.params.id, {
+                workspaceId: req.principal.workspaceId,
+                includePlatform: req.principal.superAdmin,
+            }),
         );
 
         app.get(
             "/clicks/:id/proof",
             { schema: { tags, summary: "Inclusion proof of a click (with on-chain check)", params: IdParams } },
-            async (req) => c.useCases.getClickProof.execute(req.params.id),
+            async (req) => c.useCases.getClickProof.execute(req.params.id, req.principal),
         );
     };
 }

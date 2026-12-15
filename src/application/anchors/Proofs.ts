@@ -1,3 +1,4 @@
+import type { Scope } from "../../domain/entities/Account";
 import type { Hex } from "viem";
 import { AnchorStatus, type Anchor } from "../../domain/entities/Anchor";
 import { BusinessRuleError, NotFoundError } from "../../domain/errors";
@@ -8,6 +9,7 @@ import type {
     IClickRepository,
     ILinkRepository,
     PageQuery,
+    WorkspaceFilter,
 } from "../../domain/repositories";
 import type { IAnchorRegistry } from "../../domain/services";
 import { AUDIT_DIGEST_ENCODING, AUDIT_LEAF_ENCODING, computeAuditLeaf, payloadDigest } from "../../shared/auditLeaf";
@@ -72,9 +74,13 @@ export class GetClickProofUseCase {
         private readonly registry: IAnchorRegistry | null,
     ) {}
 
-    async execute(clickId: string) {
+    async execute(clickId: string, scope?: Scope) {
         const click = await this.clicks.findById(clickId);
         if (!click) throw new NotFoundError("Click");
+        if (scope) {
+            const owner = await this.links.findById(click.linkId);
+            if (owner?.workspaceId !== scope.workspaceId) throw new NotFoundError("Click");
+        }
         if (!click.anchorId || click.leafIndex == null) {
             throw new BusinessRuleError("NOT_ANCHORED_YET", "This click will be included in the next anchor batch");
         }
@@ -215,9 +221,14 @@ export class GetAuditProofUseCase {
         private readonly registry: IAnchorRegistry | null,
     ) {}
 
-    async execute(entryId: string) {
+    async execute(entryId: string, scope?: WorkspaceFilter) {
         const entry = await this.audit.findById(entryId);
-        if (!entry) throw new NotFoundError("AuditEntry");
+        const visible =
+            entry &&
+            (!scope ||
+                entry.workspaceId === scope.workspaceId ||
+                (entry.workspaceId === null && scope.includePlatform));
+        if (!entry || !visible) throw new NotFoundError("AuditEntry");
         if (!entry.anchorId || entry.leafIndex == null) {
             throw new BusinessRuleError("NOT_ANCHORED_YET", "This entry will be included in the next anchor batch");
         }

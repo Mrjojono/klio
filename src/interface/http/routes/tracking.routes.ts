@@ -62,6 +62,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             },
             async (req) =>
                 c.useCases.getOverview.execute({
+                    workspaceId: req.principal.workspaceId,
                     from: req.query.from,
                     to: req.query.to,
                     interval: req.query.interval,
@@ -84,6 +85,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             async (req) =>
                 c.useCases.getLinkStats.execute({
                     ref: req.params.ref,
+                    workspaceId: req.principal.workspaceId,
                     from: req.query.from,
                     to: req.query.to,
                     interval: req.query.interval,
@@ -104,7 +106,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => {
-                const link = await resolveLink(c.repos.links, req.params.ref);
+                const link = await resolveLink(c.repos.links, req.params.ref, req.principal);
                 const page = await c.repos.clicks.list(link.id, req.query);
                 return { items: page.items.map(clickView), nextCursor: page.nextCursor };
             },
@@ -121,7 +123,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req, reply) => {
-                const link = await resolveLink(c.repos.links, req.params.ref);
+                const link = await resolveLink(c.repos.links, req.params.ref, req.principal);
                 const clicks = c.repos.clicks;
                 const query = req.query;
 
@@ -155,7 +157,8 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req, reply) => {
-                const linkId = req.query.link ? (await resolveLink(c.repos.links, req.query.link)).id : null;
+                const workspaceId = req.principal.workspaceId;
+                const linkId = req.query.link ? (await resolveLink(c.repos.links, req.query.link, req.principal)).id : null;
 
                 reply.hijack();
                 const res = reply.raw;
@@ -168,6 +171,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 res.write("retry: 3000\n\n");
 
                 const unsubscribe = await c.eventBus.subscribe(CLICKS_CHANNEL, (event) => {
+                    if (event.workspaceId !== workspaceId) return;
                     if (linkId && event.linkId !== linkId) return;
                     res.write(`event: click\ndata: ${JSON.stringify(event)}\n\n`);
                 });
@@ -190,7 +194,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req, reply) => {
-                const { conversion, created } = await c.useCases.trackConversion.execute(req.body);
+                const { conversion, created } = await c.useCases.trackConversion.execute(req.body, req.principal);
                 return reply.code(created ? 201 : 200).send(presentConversion(conversion));
             },
         );
@@ -199,7 +203,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             "/links/:ref/conversions",
             { schema: { tags: ["conversions"], summary: "Conversions of a link", params: LinkParams, querystring: ConversionsQuery, response: { 200: ConversionPageResponse } } },
             async (req) => {
-                const link = await resolveLink(c.repos.links, req.params.ref);
+                const link = await resolveLink(c.repos.links, req.params.ref, req.principal);
                 const page = await c.repos.conversions.list(link.id, req.query);
                 return { items: page.items.map(presentConversion), nextCursor: page.nextCursor };
             },

@@ -31,8 +31,10 @@ const COLUMNS: Record<Dimension, string> = {
 export class PrismaClickAnalytics implements IClickAnalytics {
     constructor(private readonly prisma: PrismaClient) {}
 
-    private scope(linkId: LinkScope) {
-        return linkId ? Prisma.sql`"linkId" = ${linkId} AND` : Prisma.empty;
+    private scope(scope: LinkScope) {
+        return "linkId" in scope
+            ? Prisma.sql`"linkId" = ${scope.linkId} AND`
+            : Prisma.sql`"linkId" IN (SELECT "id" FROM "Link" WHERE "workspaceId" = ${scope.workspaceId}) AND`;
     }
 
     private where(linkId: LinkScope, range: AnalyticsRange) {
@@ -105,14 +107,15 @@ export class PrismaClickAnalytics implements IClickAnalytics {
         return rows;
     }
 
-    async topLinks(range: AnalyticsRange, limit: number): Promise<TopLinkRow[]> {
+    async topLinks(workspaceId: string, range: AnalyticsRange, limit: number): Promise<TopLinkRow[]> {
         const rows = await this.prisma.$queryRaw<
             { link_id: string; code: string; target_url: string; clicks: number; unique_visitors: number }[]
         >`
             SELECT c."linkId" AS link_id, l."code", l."targetUrl" AS target_url,
                    COUNT(*)::int AS clicks, COUNT(DISTINCT c."ipHash")::int AS unique_visitors
             FROM "ClickEvent" c JOIN "Link" l ON l."id" = c."linkId"
-            WHERE c."clickedAt" >= ${range.from} AND c."clickedAt" < ${range.to}
+            WHERE l."workspaceId" = ${workspaceId}
+              AND c."clickedAt" >= ${range.from} AND c."clickedAt" < ${range.to}
               AND (${range.includeBots} OR NOT c."isBot")
             GROUP BY 1, 2, 3 ORDER BY 4 DESC, 2 LIMIT ${limit}`;
         return rows.map((r) => ({
@@ -124,9 +127,10 @@ export class PrismaClickAnalytics implements IClickAnalytics {
         }));
     }
 
-    async linkStatusCounts(): Promise<Record<string, number>> {
+    async linkStatusCounts(workspaceId: string): Promise<Record<string, number>> {
         const rows = await this.prisma.$queryRaw<{ status: string; count: number }[]>`
-            SELECT "status"::text AS status, COUNT(*)::int AS count FROM "Link" GROUP BY 1`;
+            SELECT "status"::text AS status, COUNT(*)::int AS count FROM "Link"
+            WHERE "workspaceId" = ${workspaceId} GROUP BY 1`;
         return Object.fromEntries(rows.map((r) => [r.status, r.count]));
     }
 }

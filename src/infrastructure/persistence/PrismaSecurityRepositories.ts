@@ -19,6 +19,7 @@ import type {
     Page,
     PageQuery,
     SecuritySummary,
+    WorkspaceFilter,
 } from "../../domain/repositories";
 import type { Signal, Verdict } from "../../domain/security/risk";
 import { paginate } from "./mappers";
@@ -80,6 +81,14 @@ export class PrismaScanRepository implements IScanRepository {
     }
 }
 
+/**
+ * Événements d'un workspace (par le lien). Les événements sans lien (liens protégés d'e-mail)
+ * relèvent de la plateforme : visibles du super-admin seulement.
+ */
+function eventScope(f: WorkspaceFilter) {
+    return { OR: [{ link: { workspaceId: f.workspaceId } }, ...(f.includePlatform ? [{ linkId: null }] : [])] };
+}
+
 export class PrismaSecurityEventRepository implements ISecurityEventRepository {
     constructor(private readonly prisma: PrismaClient) {}
 
@@ -88,9 +97,9 @@ export class PrismaSecurityEventRepository implements ISecurityEventRepository {
         return { ...row, source: row.source as SecurityEvent["source"], action: row.action as SecurityActionType };
     }
 
-    async list(query: PageQuery & { action?: SecurityActionType; linkId?: string }): Promise<Page<SecurityEvent>> {
+    async list(query: PageQuery & WorkspaceFilter & { action?: SecurityActionType; linkId?: string }): Promise<Page<SecurityEvent>> {
         const rows = await this.prisma.securityEvent.findMany({
-            where: { action: query.action, linkId: query.linkId },
+            where: { action: query.action, linkId: query.linkId, ...eventScope(query) },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -102,18 +111,18 @@ export class PrismaSecurityEventRepository implements ISecurityEventRepository {
         };
     }
 
-    async summary(since: Date): Promise<SecuritySummary> {
+    async summary(since: Date, scope: WorkspaceFilter): Promise<SecuritySummary> {
         const [byAction, hosts] = await Promise.all([
-            this.prisma.securityEvent.groupBy({ by: ["action"], where: { createdAt: { gte: since } }, _count: { _all: true } }),
+            this.prisma.securityEvent.groupBy({ by: ["action"], where: { createdAt: { gte: since }, ...eventScope(scope) }, _count: { _all: true } }),
             this.prisma.securityEvent.groupBy({
                 by: ["host"],
-                where: { createdAt: { gte: since }, action: "BLOCKED" },
+                where: { createdAt: { gte: since }, action: "BLOCKED", ...eventScope(scope) },
                 _count: { _all: true },
                 orderBy: { _count: { host: "desc" } },
                 take: 10,
             }),
         ]);
-        const counts: Record<SecurityActionType, number> = { ALLOWED: 0, WARNED: 0, BYPASSED: 0, BLOCKED: 0 };
+        const counts: Record<SecurityActionType, number> = { ALLOWED: 0, WARNED: 0, BYPASSED: 0, BLOCKED: 0, MONITORED: 0 };
         for (const row of byAction) counts[row.action as SecurityActionType] = row._count._all;
         return { since, byAction: counts, topBlockedHosts: hosts.map((h) => ({ host: h.host, count: h._count._all })) };
     }
@@ -149,9 +158,9 @@ export class PrismaAbuseReportRepository implements IAbuseReportRepository {
         return this.prisma.abuseReport.count({ where: { linkId, status: "OPEN" } });
     }
 
-    async list(query: PageQuery & { status?: AbuseStatus; linkId?: string }): Promise<Page<AbuseReport>> {
+    async list(query: PageQuery & { status?: AbuseStatus; linkId?: string; workspaceId: string }): Promise<Page<AbuseReport>> {
         const rows = await this.prisma.abuseReport.findMany({
-            where: { status: query.status, linkId: query.linkId },
+            where: { status: query.status, linkId: query.linkId, link: { workspaceId: query.workspaceId } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),

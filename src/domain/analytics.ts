@@ -29,8 +29,8 @@ export type TimeBucket = { bucket: Date; clicks: number; uniqueVisitors: number 
 export type BreakdownRow = { value: string; clicks: number };
 export type ConversionTotals = { type: string; count: number; currency: string | null; amount: number };
 
-/** `linkId` null : agrégat de tous les liens (tableau de bord). */
-export type LinkScope = string | null;
+/** Un lien, ou tous les liens d'un workspace (tableau de bord). */
+export type LinkScope = { linkId: string } | { workspaceId: string };
 
 export type TopLinkRow = { linkId: string; code: string; targetUrl: string; clicks: number; uniqueVisitors: number };
 
@@ -39,6 +39,6 @@ export interface IClickAnalytics {
     timeseries(linkId: LinkScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]>;
     breakdown(linkId: LinkScope, range: AnalyticsRange, dimension: Dimension, limit: number): Promise<BreakdownRow[]>;
     conversions(linkId: LinkScope, range: AnalyticsRange): Promise<ConversionTotals[]>;
-    topLinks(range: AnalyticsRange, limit: number): Promise<TopLinkRow[]>;
-    linkStatusCounts(): Promise<Record<string, number>>;
+    topLinks(workspaceId: string, range: AnalyticsRange, limit: number): Promise<TopLinkRow[]>;
+    linkStatusCounts(workspaceId: string): Promise<Record<string, number>>;
 }

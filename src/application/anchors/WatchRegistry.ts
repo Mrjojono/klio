@@ -127,7 +127,7 @@ export class WatchRegistryUseCase {
         this.logger.warn(payload, `registry alert: ${type}`);
         result.alerts.push({ type, txHash: data.txHash as string | undefined });
         await this.alerts.emit(type, payload);
-        await this.audit?.record("registry.alert", { type: "registry", id: this.monitor.contractAddress }, { alert: type, ...payload });
+        await this.audit?.record("registry.alert", { type: "registry", id: this.monitor.contractAddress, workspaceId: null }, { alert: type, ...payload });
     }
 }
 

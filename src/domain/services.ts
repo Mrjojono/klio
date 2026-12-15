@@ -135,6 +135,8 @@ export interface IIpPrivacy {
 
 export type ClickRealtimeEvent = {
     type: "click";
+    /** Filtre du flux SSE : chaque workspace ne voit que ses clics. */
+    workspaceId: string;
     linkId: string;
     code: string;
     click: Record<string, unknown>;

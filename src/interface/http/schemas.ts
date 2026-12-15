@@ -1,3 +1,4 @@
+import { SECURITY_MODES } from "../../domain/security/policy";
 import { z } from "zod";
 import { ConversionType } from "../../domain/entities/Conversion";
 import { LinkStatus } from "../../domain/entities/Link";
@@ -39,6 +40,8 @@ export const RoutingSchema = z
     })
     .describe("Routing: country/device/OS rules (first match wins), then weighted A/B variants");
 
+export const SecurityModeSchema = z.enum(SECURITY_MODES);
+
 const Tags = z.array(z.string().trim().min(1).max(50)).max(20);
 const Text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -62,6 +65,7 @@ export const CreateLinkBody = z.object({
     routing: RoutingSchema.optional(),
     trackConversions: z.boolean().optional(),
     publicStats: z.boolean().optional(),
+    securityMode: SecurityModeSchema.nullable().optional().describe("Overrides the workspace security mode (ADMIN role); null: inherit"),
     expiresAt: IsoDate.optional(),
     maxClicks: z.number().int().positive().optional(),
     webhookUrl: HttpUrl.optional(),
@@ -81,6 +85,7 @@ export const UpdateLinkBody = z
         routing: RoutingSchema.nullable().optional(),
         trackConversions: z.boolean().optional(),
         publicStats: z.boolean().optional(),
+        securityMode: SecurityModeSchema.nullable().optional().describe("ADMIN role; null: inherit the workspace mode"),
         expiresAt: IsoDate.nullable().optional(),
         maxClicks: z.number().int().positive().nullable().optional(),
         status: z.enum(LinkStatus).optional(),
@@ -175,7 +180,7 @@ export const SafeLinksBody = z.object({
 });
 
 export const SecurityEventsQuery = PageQuery.extend({
-    action: z.enum(["ALLOWED", "WARNED", "BYPASSED", "BLOCKED"]).optional(),
+    action: z.enum(["ALLOWED", "WARNED", "BYPASSED", "BLOCKED", "MONITORED"]).optional(),
     linkId: z.uuid().optional(),
 });
 
@@ -237,6 +242,7 @@ export const AuditQuery = PageQuery.extend({
             "campaign.launched",
             "campaign.ended",
             "registry.alert",
+            "policy.changed",
         ])
         .optional(),
     subjectId: z.string().max(200).optional().describe("id of the link, scan, report…"),

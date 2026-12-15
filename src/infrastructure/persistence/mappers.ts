@@ -21,6 +21,7 @@ import type { RoutingConfig } from "../../domain/routing";
 export function toLink(row: PrismaLink): Link {
     return new Link({
         id: row.id,
+        workspaceId: row.workspaceId,
         code: row.code,
         targetUrl: row.targetUrl,
         title: row.title,
@@ -31,6 +32,7 @@ export function toLink(row: PrismaLink): Link {
         routing: (row.routing as RoutingConfig | null) ?? null,
         trackConversions: row.trackConversions,
         publicStats: row.publicStats,
+        securityMode: row.securityMode,
         expiresAt: row.expiresAt,
         maxClicks: row.maxClicks,
         clickCount: row.clickCount,
@@ -57,6 +59,7 @@ export function linkData(link: Link) {
         routing: (link.routing ?? undefined) as Prisma.InputJsonValue | undefined,
         trackConversions: link.trackConversions,
         publicStats: link.publicStats,
+        securityMode: link.securityMode,
         expiresAt: link.expiresAt,
         maxClicks: link.maxClicks,
         status: link.status,

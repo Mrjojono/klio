@@ -46,9 +46,20 @@ const EnvSchema = z.object({
 
     /** "true", "false", un nombre de proxys, ou une liste d'IP/CIDR séparées par des virgules. */
     TRUST_PROXY: z.string().default("false"),
-    /** Clé admin optionnelle. Absente : API de gestion ouverte. */
+    /**
+     * Clé du super-admin (ADR-005), optionnelle. Sans elle et sans aucun compte,
+     * l'API de gestion reste ouverte (mode ouvert, workspace par défaut).
+     */
     ADMIN_API_KEY: z.string().min(16).optional(),
+    /** Inscription libre : chaque inscrit reçoit son propre workspace. Sinon, sur invitation. */
+    ALLOW_SIGNUP: bool.default(false),
     RATE_LIMIT_MAX: z.coerce.number().int().positive().default(300),
+    /** Requêtes /api par minute et par workspace (0 : sans quota). Le super-admin n'est pas compté. */
+    WORKSPACE_RATE_LIMIT: z.coerce.number().int().min(0).default(600),
+    /** Jeton d'accès à GET /metrics (Prometheus). Sans jeton, /metrics n'existe pas. */
+    METRICS_TOKEN: z.string().min(16).optional(),
+    /** Port des métriques des workers (même jeton). Sans port, pas d'écoute. */
+    WORKERS_METRICS_PORT: z.coerce.number().int().min(1).max(65535).optional(),
 
     IP_HASH_SECRET: z.string().min(16).default(DEV_IP_HASH_SECRET),
     IP_STORAGE: z.enum(["full", "anonymized", "none"]).default("anonymized"),
