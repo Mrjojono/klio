@@ -7,6 +7,7 @@ import { applyPolicy, normalizeDomains, type SecurityMode, type SecurityPolicy }
 import type { RiskThresholds } from "../../domain/security/risk";
 import { roleAtLeast } from "../../domain/entities/Account";
 import type { AuditLog } from "../audit/AuditLog";
+import type { DetectionRules } from "../../domain/security/rules";
 
 const CACHE_TTL_MS = 30_000;
 const MAX_DOMAINS = 500;
@@ -27,7 +28,7 @@ export class SecurityPolicies {
 
     constructor(
         private readonly repo: ISecurityPolicyRepository,
-        private readonly options: { serverDefault: SecurityMode; thresholds: RiskThresholds },
+        private readonly options: { serverDefault: SecurityMode; thresholds: RiskThresholds; rules: DetectionRules },
         private readonly audit: AuditLog | null = null,
     ) {}
 
@@ -53,7 +54,7 @@ export class SecurityPolicies {
 
     /** Verdict de l'analyse partagée, revu avec les listes et le mode du workspace. */
     adjust(scan: UrlScan, policy: SecurityPolicy): UrlScan {
-        const outcome = applyPolicy(scan, policy, this.options.thresholds);
+        const outcome = applyPolicy(scan, policy, this.options.thresholds, this.options.rules);
         return { ...scan, verdict: outcome.verdict, score: outcome.score, signals: outcome.signals };
     }
 

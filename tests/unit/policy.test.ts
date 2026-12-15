@@ -32,6 +32,7 @@ import {
     RecordingJobs,
     silentLogger,
 } from "../helpers/fakes";
+import { rules } from "../helpers/rules";
 
 const THRESHOLDS = { warn: 30, block: 70 };
 const DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36";
@@ -82,32 +83,32 @@ describe("politique de sécurité : règle pure", () => {
             finalUrl: "https://pay.evil.example/login",
             chain: [{ url: "https://short.example/x", status: 301 }, { url: "https://pay.evil.example/login", status: 200 }],
         });
-        const out = applyPolicy(scan, policy("PROTECT", { blocklist: ["evil.example"] }), THRESHOLDS);
+        const out = applyPolicy(scan, policy("PROTECT", { blocklist: ["evil.example"] }), THRESHOLDS, rules);
         expect(out.verdict).toBe("BLOCK");
         expect(out.signals.map((s) => s.code)).toContain("workspace_blocklist");
     });
 
     it("liste blanche : coupe les heuristiques, jamais une preuve directe", () => {
         const risky = makeScan("https://partner.example/", "WARN", 40);
-        expect(applyPolicy(risky, policy("PROTECT", { allowlist: ["partner.example"] }), THRESHOLDS).verdict).toBe("ALLOW");
+        expect(applyPolicy(risky, policy("PROTECT", { allowlist: ["partner.example"] }), THRESHOLDS, rules).verdict).toBe("ALLOW");
         const listed = makeScan("https://partner.example/", "BLOCK", 100, {
             signals: [{ source: "openphish", code: "listed", score: 100, critical: true }],
         });
-        expect(applyPolicy(listed, policy("PROTECT", { allowlist: ["partner.example"] }), THRESHOLDS).verdict).toBe("BLOCK");
+        expect(applyPolicy(listed, policy("PROTECT", { allowlist: ["partner.example"] }), THRESHOLDS, rules).verdict).toBe("BLOCK");
     });
 
     it("domaines protégés du client : imitation détectée", () => {
         const scan = makeScan("https://acrne-bank.com/login");
-        const out = applyPolicy(scan, policy("PROTECT", { protectedDomains: ["acme-bank.com"] }), THRESHOLDS);
+        const out = applyPolicy(scan, policy("PROTECT", { protectedDomains: ["acme-bank.com"] }), THRESHOLDS, rules);
         expect(out.verdict).not.toBe("ALLOW");
         expect(out.signals.some((s) => s.source === "heuristics")).toBe(true);
     });
 
     it("STRICT : l'avertissement et l'analyse incomplète deviennent des blocages", () => {
-        expect(applyPolicy(makeScan("https://a.example/", "WARN", 40), policy("STRICT"), THRESHOLDS).verdict).toBe("BLOCK");
+        expect(applyPolicy(makeScan("https://a.example/", "WARN", 40), policy("STRICT"), THRESHOLDS, rules).verdict).toBe("BLOCK");
         const partial = makeScan("https://a.example/", "ALLOW", 0, { incomplete: ["urlhaus"] });
-        expect(applyPolicy(partial, policy("PROTECT"), THRESHOLDS).verdict).toBe("ALLOW");
-        expect(applyPolicy(partial, policy("STRICT"), THRESHOLDS).verdict).toBe("BLOCK");
+        expect(applyPolicy(partial, policy("PROTECT"), THRESHOLDS, rules).verdict).toBe("ALLOW");
+        expect(applyPolicy(partial, policy("STRICT"), THRESHOLDS, rules).verdict).toBe("BLOCK");
     });
 });
 
@@ -115,7 +116,7 @@ describe("politique de sécurité : workspace et lien", () => {
     const admin: Principal = { userId: "u1", apiKeyId: null, workspaceId: DEFAULT_WORKSPACE_ID, role: "ADMIN", superAdmin: false };
 
     it("sans politique, le workspace suit le serveur ; un membre ne peut rien changer", async () => {
-        const policies = new SecurityPolicies(new InMemoryPolicies(), { serverDefault: "PROTECT", thresholds: THRESHOLDS });
+        const policies = new SecurityPolicies(new InMemoryPolicies(), { serverDefault: "PROTECT", thresholds: THRESHOLDS, rules });
         expect(await policies.forWorkspace(DEFAULT_WORKSPACE_ID)).toMatchObject({ mode: "PROTECT", inherited: true });
         await expect(policies.update({ ...admin, role: "MEMBER" }, policy("OFF"))).rejects.toBeInstanceOf(ForbiddenError);
         const saved = await policies.update(admin, policy("STRICT", { blocklist: ["HTTPS://Evil.example/"] }));
@@ -139,7 +140,7 @@ describe("politique de sécurité : workspace et lien", () => {
         const protection = new ClickProtection(scanner, events, alerts, Buffer.from("k"), { enabled: false, timeoutMs: 1_000 }, silentLogger);
         const repo = new InMemoryPolicies();
         if (mode) repo.rows.set(DEFAULT_WORKSPACE_ID, { ...policy(mode), updatedAt: new Date(), updatedByUserId: null });
-        const policies = new SecurityPolicies(repo, { serverDefault: "OFF", thresholds: THRESHOLDS });
+        const policies = new SecurityPolicies(repo, { serverDefault: "OFF", thresholds: THRESHOLDS, rules });
         const uc = new ResolveRedirectUseCase(
             links,
             clicks as unknown as IClickRepository,

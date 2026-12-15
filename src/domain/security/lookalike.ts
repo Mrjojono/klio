@@ -1,38 +1,24 @@
 import { domainToUnicode } from "node:url";
 import { parse } from "tldts";
 import type { Signal } from "./risk";
+import type { DetectionRules, HeuristicCode } from "./rules";
 
 const SOURCE = "heuristics";
 
-/**
- * Caractères qui ressemblent à des lettres latines (cyrillique, grec, chiffres…).
- * Sous-ensemble volontairement court des « confusables » Unicode, centré sur ce qui
- * sert réellement dans les attaques par homographe.
- */
-const CONFUSABLES: Record<string, string> = {
-    // Cyrillique
-    а: "a", в: "b", с: "c", ԁ: "d", е: "e", ё: "e", һ: "h", н: "h", і: "l", ї: "l", ј: "j",
-    к: "k", ӏ: "l", м: "m", о: "o", р: "p", ԛ: "q", ѕ: "s", т: "t", у: "y", х: "x", ԝ: "w",
-    ү: "y", ь: "b", п: "n", г: "r",
-    // Grec
-    α: "a", β: "b", ε: "e", η: "n", ι: "l", κ: "k", ν: "v", ο: "o", ρ: "p", τ: "t", υ: "u",
-    χ: "x", ω: "w",
-    // Latin étendu et chiffres
-    ı: "l", ł: "l", ɡ: "g", ø: "o", ß: "ss",
-    "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g", "|": "l",
-    // `i` et `l` se confondent visuellement : on les fusionne.
-    i: "l",
-};
+/** Indice heuristique : son poids vient des règles (ADR-009). */
+function signal(rules: DetectionRules, code: HeuristicCode, detail: string): Signal {
+    return { source: SOURCE, code, score: rules.scores[code], detail };
+}
 
 /** Forme « squelette » d'un libellé : deux libellés visuellement proches ont le même squelette. */
-export function skeleton(label: string): string {
+export function skeleton(label: string, confusables: Record<string, string>): string {
     const base = label
         .normalize("NFKC")
         .toLowerCase()
         .normalize("NFD")
         .replace(/\p{M}/gu, "");
     let out = "";
-    for (const ch of base) out += CONFUSABLES[ch] ?? ch;
+    for (const ch of base) out += confusables[ch] ?? ch;
     return out.replace(/rn/g, "m").replace(/vv/g, "w");
 }
 
@@ -80,115 +66,68 @@ function protectedParts(domain: string): ProtectedDomain | null {
 }
 
 /** Le libellé imite-t-il la marque ? Renvoie le signal le plus fort, ou null. */
-function compareWithBrand(label: string, suffix: string, subdomain: string, brand: ProtectedDomain): Signal | null {
+function compareWithBrand(label: string, suffix: string, subdomain: string, brand: ProtectedDomain, rules: DetectionRules): Signal | null {
     const target = brand.domain;
+    const { limits, confusables } = rules;
     if (label === brand.label && suffix !== brand.suffix) {
-        return { source: SOURCE, code: "tld_swap", score: 60, detail: `same name as ${target}, different extension` };
+        return signal(rules, "tld_swap", `same name as ${target}, different extension`);
     }
-    const sk = skeleton(label);
-    const brandSk = skeleton(brand.label);
+    const sk = skeleton(label, confusables);
+    const brandSk = skeleton(brand.label, confusables);
     if (label !== brand.label && sk === brandSk) {
-        return { source: SOURCE, code: "homograph", score: 80, detail: `imite visuellement ${target}` };
+        return signal(rules, "homograph", `imite visuellement ${target}`);
     }
-    const maxDistance = brand.label.length >= 8 ? 2 : 1;
-    if (brand.label.length >= 4 && label !== brand.label) {
+    const maxDistance = brand.label.length >= limits.typosquatTwoEditsLength ? 2 : 1;
+    if (brand.label.length >= limits.typosquatMinLength && label !== brand.label) {
         const distance = editDistance(sk, brandSk);
         if (distance > 0 && distance <= maxDistance) {
-            return { source: SOURCE, code: "typosquat", score: 70, detail: `typo of ${target}` };
+            return signal(rules, "typosquat", `typo of ${target}`);
         }
     }
     const subLabels = subdomain ? subdomain.split(".") : [];
-    if (subLabels.some((s) => s === brand.label || skeleton(s) === brandSk)) {
-        return { source: SOURCE, code: "brand_in_subdomain", score: 60, detail: `${target} used as a subdomain of another site` };
+    if (subLabels.some((s) => s === brand.label || skeleton(s, confusables) === brandSk)) {
+        return signal(rules, "brand_in_subdomain", `${target} used as a subdomain of another site`);
     }
-    if (brand.label.length >= 5 && label !== brand.label && sk.includes(brandSk)) {
-        return { source: SOURCE, code: "brand_in_domain", score: 50, detail: `contains the name ${target}` };
+    if (brand.label.length >= limits.brandInDomainMinLength && label !== brand.label && sk.includes(brandSk)) {
+        return signal(rules, "brand_in_domain", `contains the name ${target}`);
     }
     return null;
 }
 
-/**
- * Marques très imitées par l'hameçonnage, détectées même sans PROTECTED_DOMAINS.
- * Seulement des noms distinctifs : un mot courant (orange, free, apple…) déclencherait
- * des faux positifs. Clé : le mot cherché ; valeur : les domaines officiels de la marque.
- */
-export const KNOWN_BRANDS: Record<string, string[]> = {
-    paypal: ["paypal.com", "paypal.me", "paypalobjects.com"],
-    microsoft: ["microsoft.com", "microsoftonline.com", "live.com"],
-    office365: ["office.com", "microsoft.com"],
-    outlook: ["outlook.com", "live.com", "office.com"],
-    onedrive: ["onedrive.com", "live.com"],
-    sharepoint: ["sharepoint.com"],
-    netflix: ["netflix.com"],
-    facebook: ["facebook.com", "fb.com"],
-    instagram: ["instagram.com"],
-    whatsapp: ["whatsapp.com", "whatsapp.net"],
-    linkedin: ["linkedin.com"],
-    icloud: ["icloud.com", "apple.com"],
-    appleid: ["apple.com"],
-    gmail: ["gmail.com", "google.com"],
-    youtube: ["youtube.com", "youtu.be"],
-    dropbox: ["dropbox.com"],
-    docusign: ["docusign.com", "docusign.net"],
-    wetransfer: ["wetransfer.com"],
-    adobe: ["adobe.com"],
-    coinbase: ["coinbase.com"],
-    binance: ["binance.com"],
-    metamask: ["metamask.io"],
-    ebay: ["ebay.com", "ebay.fr"],
-    aliexpress: ["aliexpress.com"],
-    dhl: ["dhl.com", "dhl.de", "dhl.fr"],
-    fedex: ["fedex.com"],
-    laposte: ["laposte.fr", "laposte.net"],
-    colissimo: ["colissimo.fr", "laposte.fr"],
-    chronopost: ["chronopost.fr"],
-    ameli: ["ameli.fr"],
-    bnpparibas: ["bnpparibas", "bnpparibas.com", "mabanque.bnpparibas"],
-    creditagricole: ["credit-agricole.fr", "credit-agricole.com"],
-    societegenerale: ["societegenerale.fr", "societegenerale.com"],
-    labanquepostale: ["labanquepostale.fr"],
-    wellsfargo: ["wellsfargo.com"],
-    bankofamerica: ["bankofamerica.com"],
-};
-
-/** Mots typiques des pages piégées ; deux au moins dans un même hôte forment un indice. */
-const PHISHING_WORDS = new Set([
-    "login", "signin", "logon", "secure", "security", "verify", "verification", "account", "update",
-    "confirm", "unlock", "suspended", "billing", "wallet", "support", "password", "recovery", "authenticate",
-]);
-
-/** Extensions très utilisées pour des domaines jetables. */
-const RISKY_SUFFIXES = new Set(["xyz", "top", "icu", "click", "buzz", "rest", "cfd", "sbs", "zip", "mov", "tk", "ml", "ga", "cf", "gq", "monster", "cyou"]);
-
 /** Une marque connue citée dans l'hôte d'un autre site, plus les indices qui l'accompagnent. */
-function knownBrandSignals(host: string, registrable: string | undefined, suffix: string, skip: Set<string>): Signal[] {
+function knownBrandSignals(host: string, registrable: string | undefined, suffix: string, skip: Set<string>, rules: DetectionRules): Signal[] {
     const words = host.split(/[.-]/).filter(Boolean);
     const signals: Signal[] = [];
-    for (const [word, official] of Object.entries(KNOWN_BRANDS)) {
+    for (const [word, official] of Object.entries(rules.brands)) {
         if (!words.includes(word) || official.some((d) => skip.has(d))) continue;
         if (registrable && official.includes(registrable)) continue;
-        signals.push({ source: SOURCE, code: "brand_impersonation", score: 40, detail: `mentions ${official[0]} on another site` });
+        signals.push(signal(rules, "brand_impersonation", `mentions ${official[0]} on another site`));
         break;
     }
-    const found = new Set(words.filter((w) => PHISHING_WORDS.has(w)));
-    if (found.size >= 2) {
-        signals.push({ source: SOURCE, code: "phishing_words", score: 15, detail: `phishing words in the address: ${[...found].join(", ")}` });
+    const found = new Set(words.filter((w) => rules.phishingWords.includes(w)));
+    if (found.size >= rules.limits.phishingWordsMin) {
+        signals.push(signal(rules, "phishing_words", `phishing words in the address: ${[...found].join(", ")}`));
     }
-    if (RISKY_SUFFIXES.has(suffix)) {
-        signals.push({ source: SOURCE, code: "risky_tld", score: 10, detail: `.${suffix}, an extension often used for throwaway sites` });
+    if (rules.riskySuffixes.includes(suffix)) {
+        signals.push(signal(rules, "risky_tld", `.${suffix}, an extension often used for throwaway sites`));
     }
     return signals;
 }
 
 /**
- * Indices d'imitation et de domaine suspect pour un nom d'hôte. `knownBrands` : ajoute la
- * liste intégrée de marques (désactivé quand l'appelant les a déjà évaluées).
+ * Indices d'imitation et de domaine suspect pour un nom d'hôte. `knownBrands` : ajoute les
+ * marques des règles (désactivé quand l'appelant les a déjà évaluées).
  */
-export function analyzeHost(hostname: string, protectedDomains: string[], options: { knownBrands?: boolean } = {}): Signal[] {
+export function analyzeHost(
+    hostname: string,
+    protectedDomains: string[],
+    rules: DetectionRules,
+    options: { knownBrands?: boolean } = {},
+): Signal[] {
     const host = hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
     const parsed = parse(host, { allowPrivateDomains: true });
     if (parsed.isIp) {
-        return [{ source: SOURCE, code: "ip_host", score: 30, detail: "IP address instead of a domain name" }];
+        return [signal(rules, "ip_host", "IP address instead of a domain name")];
     }
 
     const signals: Signal[] = [];
@@ -197,12 +136,7 @@ export function analyzeHost(hostname: string, protectedDomains: string[], option
     for (const label of unicodeHost.split(".")) {
         const scripts = scriptsOf(label);
         if (scripts.size > 1) {
-            signals.push({
-                source: SOURCE,
-                code: "mixed_script",
-                score: 60,
-                detail: `mixed scripts (${[...scripts].join(", ")}) in "${label}"`,
-            });
+            signals.push(signal(rules, "mixed_script", `mixed scripts (${[...scripts].join(", ")}) in "${label}"`));
         }
     }
 
@@ -211,7 +145,7 @@ export function analyzeHost(hostname: string, protectedDomains: string[], option
     if (isProtected) return signals;
 
     if (unicodeHost !== host && !signals.some((s) => s.code === "mixed_script")) {
-        signals.push({ source: SOURCE, code: "idn", score: 15, detail: `internationalized name: ${unicodeHost}` });
+        signals.push(signal(rules, "idn", `internationalized name: ${unicodeHost}`));
     }
 
     if (parsed.domainWithoutSuffix) {
@@ -220,18 +154,18 @@ export function analyzeHost(hostname: string, protectedDomains: string[], option
         for (const domain of protectedDomains) {
             const brand = protectedParts(domain);
             if (!brand) continue;
-            const signal = compareWithBrand(label, parsed.publicSuffix ?? "", subdomain, brand);
-            if (signal) signals.push(signal);
+            const found = compareWithBrand(label, parsed.publicSuffix ?? "", subdomain, brand, rules);
+            if (found) signals.push(found);
         }
     }
 
     if (options.knownBrands !== false) {
         const skip = new Set(protectedDomains.map((d) => d.toLowerCase()));
-        signals.push(...knownBrandSignals(host, registrable, (parsed.publicSuffix ?? "").toLowerCase(), skip));
+        signals.push(...knownBrandSignals(host, registrable, (parsed.publicSuffix ?? "").toLowerCase(), skip, rules));
     }
 
-    if ((parsed.subdomain ?? "").split(".").filter(Boolean).length >= 4) {
-        signals.push({ source: SOURCE, code: "many_subdomains", score: 10, detail: "nombre inhabituel de sous-domaines" });
+    if ((parsed.subdomain ?? "").split(".").filter(Boolean).length >= rules.limits.manySubdomains) {
+        signals.push(signal(rules, "many_subdomains", "nombre inhabituel de sous-domaines"));
     }
     return signals;
 }
@@ -239,27 +173,22 @@ export function analyzeHost(hostname: string, protectedDomains: string[], option
 const DEFAULT_PORTS = new Set(["", "80", "443"]);
 
 /** Indices portés par l'URL elle-même (en plus de l'hôte). */
-export function analyzeUrl(raw: string, protectedDomains: string[]): Signal[] {
+export function analyzeUrl(raw: string, protectedDomains: string[], rules: DetectionRules): Signal[] {
     let url: URL;
     try {
         url = new URL(raw);
     } catch {
-        return [{ source: SOURCE, code: "invalid_url", score: 30, detail: "invalid URL" }];
+        return [signal(rules, "invalid_url", "invalid URL")];
     }
-    const signals = analyzeHost(url.hostname, protectedDomains);
+    const signals = analyzeHost(url.hostname, protectedDomains, rules);
     if (url.username || url.password) {
-        signals.push({
-            source: SOURCE,
-            code: "credentials_in_url",
-            score: 40,
-            detail: "\"something@\" before the domain: the real site is after the @",
-        });
+        signals.push(signal(rules, "credentials_in_url", "\"something@\" before the domain: the real site is after the @"));
     }
     if (url.protocol === "http:") {
-        signals.push({ source: SOURCE, code: "no_tls", score: 10, detail: "unencrypted connection (http)" });
+        signals.push(signal(rules, "no_tls", "unencrypted connection (http)"));
     }
     if (!DEFAULT_PORTS.has(url.port)) {
-        signals.push({ source: SOURCE, code: "unusual_port", score: 10, detail: `port ${url.port}` });
+        signals.push(signal(rules, "unusual_port", `port ${url.port}`));
     }
     return signals;
 }

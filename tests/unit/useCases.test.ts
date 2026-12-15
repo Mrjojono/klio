@@ -29,6 +29,7 @@ import {
     RecordingJobs,
     silentLogger,
 } from "../helpers/fakes";
+import { rules } from "../helpers/rules";
 
 const scope = { workspaceId: DEFAULT_WORKSPACE_ID };
 
@@ -260,12 +261,12 @@ describe("métadonnées de clic", () => {
     });
 
     it("reconnaît les réseaux d'hébergement et de scanners", () => {
-        expect(networkFromOrg("Amazon.com, Inc.")).toBe("hosting");
-        expect(networkFromOrg("Microsoft Corporation")).toBe("hosting");
-        expect(networkFromOrg("Proofpoint, Inc.")).toBe("hosting");
-        expect(networkFromOrg("Zscaler, Inc.")).toBe("isp");
-        expect(networkFromOrg("Orange S.A.")).toBe("isp");
-        expect(networkFromOrg("Safaricom Limited")).toBe("mobile");
+        expect(networkFromOrg("Amazon.com, Inc.", rules.networks)).toBe("hosting");
+        expect(networkFromOrg("Microsoft Corporation", rules.networks)).toBe("hosting");
+        expect(networkFromOrg("Proofpoint, Inc.", rules.networks)).toBe("hosting");
+        expect(networkFromOrg("Zscaler, Inc.", rules.networks)).toBe("isp");
+        expect(networkFromOrg("Orange S.A.", rules.networks)).toBe("isp");
+        expect(networkFromOrg("Safaricom Limited", rules.networks)).toBe("mobile");
     });
 });
 

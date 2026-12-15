@@ -1,4 +1,5 @@
 import { analyzeHost } from "./lookalike";
+import type { DetectionRules } from "./rules";
 import { assessRisk, dedupeSignals, type RiskThresholds, type Signal, type Verdict } from "./risk";
 import { hostOfUrl } from "./urls";
 
@@ -51,7 +52,7 @@ function hostsOf(facts: ScanFacts): string[] {
  * Applique la politique d'un workspace à une analyse globale. Pur, sans réseau :
  * l'analyse est partagée (cache), seules les listes du workspace changent le verdict.
  */
-export function applyPolicy(facts: ScanFacts, policy: SecurityPolicy, thresholds: RiskThresholds): PolicyOutcome {
+export function applyPolicy(facts: ScanFacts, policy: SecurityPolicy, thresholds: RiskThresholds, rules: DetectionRules): PolicyOutcome {
     const hosts = hostsOf(facts);
     let signals = [...facts.signals];
 
@@ -61,7 +62,7 @@ export function applyPolicy(facts: ScanFacts, policy: SecurityPolicy, thresholds
     }
 
     if (policy.protectedDomains.length) {
-        for (const host of hosts) signals.push(...analyzeHost(host, policy.protectedDomains, { knownBrands: false }));
+        for (const host of hosts) signals.push(...analyzeHost(host, policy.protectedDomains, rules, { knownBrands: false }));
     }
 
     // Liste blanche : la destination finale est de confiance, on ne garde que les preuves directes.
