@@ -7,20 +7,27 @@ databases:
   - name: klio-db
     databaseName: klio
     user: klio
-    plan: basic-256mb
+    # Gratuit : expire 30 jours après sa création (passer à basic-256mb pour garder les données).
+    plan: free
+    region: frankfurt
 
 services:
   - type: keyvalue
     name: klio-redis
-    plan: starter
+    plan: free
+    region: frankfurt
     # BullMQ exige qu'aucune clé ne soit évincée.
     maxmemoryPolicy: noeviction
     ipAllowList: []
 
+  # Offre gratuite : pas de service worker, les workers tournent dans le conteneur de l'API
+  # (RUN_WORKERS, scripts/start.sh). Le service s'endort après 15 min sans trafic.
+  # Pour séparer : plan starter, RUN_WORKERS=false et un service `type: worker` avec
+  # dockerCommand `bun run src/workers.ts`.
   - type: web
     name: klio-api
     runtime: docker
-    plan: starter
+    plan: free
     region: frankfurt
     healthCheckPath: /health
     # Déploie seulement si la CI GitHub passe.
@@ -30,26 +37,13 @@ services:
         fromDatabase: { name: klio-db, property: connectionString }
       - key: REDIS_URL
         fromService: { type: keyvalue, name: klio-redis, property: connectionString }
-      - fromGroup: klio-secrets
-      - fromGroup: klio-config
-
-  - type: worker
-    name: klio-workers
-    runtime: docker
-    plan: starter
-    region: frankfurt
-    dockerCommand: bun run src/workers.ts
-    autoDeployTrigger: checksPass
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase: { name: klio-db, property: connectionString }
-      - key: REDIS_URL
-        fromService: { type: keyvalue, name: klio-redis, property: connectionString }
+      - key: RUN_WORKERS
+        value: "true"
       - fromGroup: klio-secrets
       - fromGroup: klio-config
 
 envVarGroups:
-  # Secrets générés par Render, partagés par l'API et les workers (même hachage des IP).
+  # Secrets générés par Render (partagés avec un futur service worker : même hachage des IP).
   - name: klio-secrets
     envVars:
       - key: IP_HASH_SECRET

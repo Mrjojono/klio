@@ -18,5 +18,5 @@ RUN mkdir -p data/geo && (bun run scripts/geo-download.ts || echo "geo download 
 
 ENV NODE_ENV=production HOST=0.0.0.0
 EXPOSE 3000
-# Les migrations passent avant le démarrage de l'API (les workers ne migrent pas).
-CMD ["sh", "-c", "bunx prisma migrate deploy && bun run src/server.ts"]
+# Migrations, puis API (et workers si RUN_WORKERS=true) : voir scripts/start.sh.
+CMD ["sh", "scripts/start.sh"]
