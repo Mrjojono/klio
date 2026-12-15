@@ -39,6 +39,8 @@ jobs:
       - run: bunx prisma migrate deploy
       - name: Schema matches migrations
         run: bunx prisma migrate diff --from-url "$DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --exit-code
+      # Types du contrat (non versionnés), nécessaires au typecheck des tests Hardhat.
+      - run: bun run hh:compile
       - run: bun run typecheck
       - run: bun test tests
       - run: bun run test:contracts
