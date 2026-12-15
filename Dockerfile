@@ -9,6 +9,8 @@ COPY prisma ./prisma
 RUN bunx prisma generate
 
 COPY tsconfig.json ./
+# Données de détection (ADR-009) : lues au démarrage, remplaçables par DETECTION_RULES_FILE.
+COPY config ./config
 COPY src ./src
 COPY scripts ./scripts
 

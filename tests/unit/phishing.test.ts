@@ -43,6 +43,7 @@ import {
     RecordingJobs,
     silentLogger,
 } from "../helpers/fakes";
+import { rules } from "../helpers/rules";
 
 const DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36";
 const codes = (signals: { code: string }[]) => signals.map((s) => s.code);
@@ -124,6 +125,7 @@ const listedSource = (listed: string[]): IThreatSource => ({
 const baseConfig: ScanConfig = {
     ownHost: "klio.test",
     protectedDomains: ["entreprise.fr"],
+    rules,
     allowlist: [],
     blocklist: [],
     thresholds: { warn: 30, block: 70 },
@@ -154,39 +156,39 @@ describe("détection d'imitation de domaine", () => {
     const brands = ["entreprise.fr"];
 
     it("reconnaît le domaine protégé et ses sous-domaines comme légitimes", () => {
-        expect(analyzeHost("entreprise.fr", brands)).toEqual([]);
-        expect(analyzeHost("mail.entreprise.fr", brands)).toEqual([]);
+        expect(analyzeHost("entreprise.fr", brands, rules)).toEqual([]);
+        expect(analyzeHost("mail.entreprise.fr", brands, rules)).toEqual([]);
     });
 
     it("détecte les fautes de frappe volontaires et les chiffres déguisés", () => {
-        expect(codes(analyzeHost("entrepirse.fr", brands))).toContain("typosquat");
-        expect(codes(analyzeHost("entreprlse.fr", brands))).toContain("homograph");
-        expect(codes(analyzeHost("entrepr1se.fr", brands))).toContain("homograph");
+        expect(codes(analyzeHost("entrepirse.fr", brands, rules))).toContain("typosquat");
+        expect(codes(analyzeHost("entreprlse.fr", brands, rules))).toContain("homograph");
+        expect(codes(analyzeHost("entrepr1se.fr", brands, rules))).toContain("homograph");
     });
 
     it("détecte les caractères cyrilliques et le mélange d'alphabets", () => {
         // « е » cyrillique (U+0435) à la place du « e » latin.
         const host = new URL("https://еntreprise.fr").hostname;
-        const found = codes(analyzeHost(host, brands));
+        const found = codes(analyzeHost(host, brands, rules));
         expect(found).toContain("mixed_script");
         expect(found).toContain("homograph");
     });
 
     it("détecte l'extension changée, la marque en sous-domaine et dans le nom", () => {
-        expect(codes(analyzeHost("entreprise.com", brands))).toContain("tld_swap");
-        expect(codes(analyzeHost("entreprise.fr.connexion-securisee.com", brands))).toContain("brand_in_subdomain");
-        expect(codes(analyzeHost("entreprise-paiement.com", brands))).toContain("brand_in_domain");
-        expect(analyzeHost("example.org", brands)).toEqual([]);
+        expect(codes(analyzeHost("entreprise.com", brands, rules))).toContain("tld_swap");
+        expect(codes(analyzeHost("entreprise.fr.connexion-securisee.com", brands, rules))).toContain("brand_in_subdomain");
+        expect(codes(analyzeHost("entreprise-paiement.com", brands, rules))).toContain("brand_in_domain");
+        expect(analyzeHost("example.org", brands, rules)).toEqual([]);
     });
 
     it("signale les URL piégées (identifiants avant @, IP, http)", () => {
-        const found = codes(analyzeUrl("http://entreprise.fr@203.0.113.7:8080/login", brands));
+        const found = codes(analyzeUrl("http://entreprise.fr@203.0.113.7:8080/login", brands, rules));
         expect(found).toEqual(expect.arrayContaining(["credentials_in_url", "ip_host", "no_tls", "unusual_port"]));
     });
 
     it("squelette et distance d'édition", () => {
-        expect(skeleton("paypa1")).toBe(skeleton("paypal"));
-        expect(skeleton("rnicrosoft")).toBe(skeleton("microsoft"));
+        expect(skeleton("paypa1", rules.confusables)).toBe(skeleton("paypal", rules.confusables));
+        expect(skeleton("rnicrosoft", rules.confusables)).toBe(skeleton("microsoft", rules.confusables));
         expect(editDistance("entreprise", "entrepirse")).toBe(1);
         expect(registrableDomain("login.entreprise.co.uk")).toBe("entreprise.co.uk");
     });
@@ -196,27 +198,27 @@ describe("marques connues (sans PROTECTED_DOMAINS)", () => {
     const t = { warn: 30, block: 70 };
 
     it("bloque une marque connue citée sur un site jetable", () => {
-        const signals = analyzeUrl("http://paypal-secure-login.account-verify-update.xyz/signin", []);
+        const signals = analyzeUrl("http://paypal-secure-login.account-verify-update.xyz/signin", [], rules);
         expect(codes(signals)).toEqual(expect.arrayContaining(["brand_impersonation", "phishing_words", "risky_tld", "no_tls"]));
         expect(assessRisk(signals, t).verdict).toBe("BLOCK");
     });
 
     it("avertit dès qu'une marque est citée hors de ses domaines", () => {
-        expect(assessRisk(analyzeHost("netflix-billing.com", []), t).verdict).toBe("WARN");
-        expect(codes(analyzeHost("login.microsoft.example.net", []))).toContain("brand_impersonation");
+        expect(assessRisk(analyzeHost("netflix-billing.com", [], rules), t).verdict).toBe("WARN");
+        expect(codes(analyzeHost("login.microsoft.example.net", [], rules))).toContain("brand_impersonation");
     });
 
     it("laisse passer les domaines officiels et les mots qui contiennent seulement la marque", () => {
-        expect(analyzeHost("www.paypal.com", [])).toEqual([]);
-        expect(analyzeHost("accounts.dhl.de", [])).toEqual([]);
-        expect(analyzeHost("paypalorama.com", [])).toEqual([]);
-        expect(analyzeHost("example.com", [])).toEqual([]);
-        expect(assessRisk(analyzeHost("account.example.com", []), t).verdict).toBe("ALLOW");
+        expect(analyzeHost("www.paypal.com", [], rules)).toEqual([]);
+        expect(analyzeHost("accounts.dhl.de", [], rules)).toEqual([]);
+        expect(analyzeHost("paypalorama.com", [], rules)).toEqual([]);
+        expect(analyzeHost("example.com", [], rules)).toEqual([]);
+        expect(assessRisk(analyzeHost("account.example.com", [], rules), t).verdict).toBe("ALLOW");
     });
 
     it("un domaine protégé du client prend le relais de la liste intégrée", () => {
-        expect(codes(analyzeHost("paypal-login.com", ["paypal.com"]))).not.toContain("brand_impersonation");
-        expect(codes(analyzeHost("paypal-login.com", ["paypal.com"]))).toContain("brand_in_domain");
+        expect(codes(analyzeHost("paypal-login.com", ["paypal.com"], rules))).not.toContain("brand_impersonation");
+        expect(codes(analyzeHost("paypal-login.com", ["paypal.com"], rules))).toContain("brand_in_domain");
     });
 });
 

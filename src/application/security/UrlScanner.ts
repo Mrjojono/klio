@@ -13,11 +13,14 @@ import type {
     RedirectChain,
 } from "../../domain/services";
 import { isShortenerHost } from "../../shared/shorteners";
+import type { DetectionRules } from "../../domain/security/rules";
 import type { AuditLog } from "../audit/AuditLog";
 
 export type ScanConfig = {
     ownHost: string;
     protectedDomains: string[];
+    /** Listes, poids et seuils des heuristiques (ADR-009). */
+    rules: DetectionRules;
     allowlist: string[];
     blocklist: string[];
     thresholds: RiskThresholds;
@@ -191,7 +194,7 @@ export class UrlScanner implements UrlAssessor {
         if (this.config.resolveRedirects === "always") return true;
         if (this.config.resolveRedirects === "never") return false;
         const host = hostOfUrl(url);
-        return host != null && isShortenerHost(host);
+        return host != null && isShortenerHost(host, this.config.rules.shorteners);
     }
 
     private async collectSignals(urls: string[], deadline: Deadline, chain: RedirectChain): Promise<Signal[]> {
@@ -223,7 +226,7 @@ export class UrlScanner implements UrlAssessor {
             for (const domain of domains) {
                 ageChecks.push(
                     deadline.run("domain_age", () => this.domainAge!.registeredAt(domain), null, this.logger).then((at) =>
-                        ageSignal(domain, at),
+                        ageSignal(domain, at, this.config.rules),
                     ),
                 );
             }
@@ -231,27 +234,28 @@ export class UrlScanner implements UrlAssessor {
 
         for (const url of urls) {
             const host = hostOfUrl(url);
-            if (host && !trusted(host)) signals.push(...analyzeUrl(url, this.config.protectedDomains));
+            if (host && !trusted(host)) signals.push(...analyzeUrl(url, this.config.protectedDomains, this.config.rules));
         }
 
-        if (chain.hops.length > 4) {
+        const { scores, limits, shorteners } = this.config.rules;
+        if (chain.hops.length > limits.longRedirectChainHops) {
             signals.push({
                 source: "redirects",
                 code: "long_redirect_chain",
-                score: 10,
+                score: scores.long_redirect_chain,
                 detail: `${chain.hops.length - 1} redirections`,
             });
         }
         const first = hostOfUrl(chain.hops[0]!.url);
         const last = hostOfUrl(chain.finalUrl);
-        if (first && last && isShortenerHost(first) && chain.hops.length > 1 && isShortenerHost(last)) {
-            signals.push({ source: "redirects", code: "nested_shortener", score: 15, detail: "shortener inside a shortener" });
+        if (first && last && isShortenerHost(first, shorteners) && chain.hops.length > 1 && isShortenerHost(last, shorteners)) {
+            signals.push({ source: "redirects", code: "nested_shortener", score: scores.nested_shortener, detail: "shortener inside a shortener" });
         }
         if (chain.internal && chain.hops.length > 1) {
             signals.push({
                 source: "redirects",
                 code: "redirect_to_internal",
-                score: 40,
+                score: scores.redirect_to_internal,
                 detail: "an external site redirects to the internal network",
             });
         }
@@ -267,10 +271,11 @@ export class UrlScanner implements UrlAssessor {
     }
 }
 
-function ageSignal(domain: string, registeredAt: Date | null): Signal | null {
+function ageSignal(domain: string, registeredAt: Date | null, rules: DetectionRules): Signal | null {
     if (!registeredAt) return null;
     const days = Math.floor((Date.now() - registeredAt.getTime()) / DAY_MS);
-    if (days < 7) return { source: "domain_age", code: "very_new_domain", score: 45, detail: `${domain} registered ${days} days ago` };
-    if (days < 30) return { source: "domain_age", code: "new_domain", score: 25, detail: `${domain} registered ${days} days ago` };
+    const detail = `${domain} registered ${days} days ago`;
+    if (days < rules.limits.veryNewDomainDays) return { source: "domain_age", code: "very_new_domain", score: rules.scores.very_new_domain, detail };
+    if (days < rules.limits.newDomainDays) return { source: "domain_age", code: "new_domain", score: rules.scores.new_domain, detail };
     return null;
 }

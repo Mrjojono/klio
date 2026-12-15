@@ -20,6 +20,8 @@ import { TrackConversionUseCase } from "./application/conversions/TrackConversio
 import { ConfigureWebhookUseCase } from "./application/links/ConfigureWebhook";
 import { CreateLinkUseCase } from "./application/links/CreateLink";
 import { DestinationGuard } from "./application/links/DestinationGuard";
+import type { DetectionRules } from "./domain/security/rules";
+import { loadDetectionRules } from "./infrastructure/config/detectionRules";
 import { LinkLifecycle } from "./application/links/LinkLifecycle";
 import { UpdateLinkUseCase } from "./application/links/UpdateLink";
 import { CheckMailUseCase } from "./application/mail/CheckMail";
@@ -100,6 +102,7 @@ export type ContainerOverrides = Partial<{
     jobs: IJobQueue;
     eventBus: IEventBus;
     geo: IGeoLocator;
+    detectionRules: DetectionRules;
     registry: IAnchorRegistry | null;
     registryMonitor: IRegistryMonitor | null;
     state: IStateStore;
@@ -120,11 +123,11 @@ export function redisConnection(env: Env) {
         : new Redis({ host: env.REDIS_HOST, port: env.REDIS_PORT, ...options });
 }
 
-async function createGeoLocator(env: Env): Promise<IGeoLocator> {
+async function createGeoLocator(env: Env, rules: DetectionRules): Promise<IGeoLocator> {
     if (env.GEO_PROVIDER === "none") return new NoopGeoLocator();
     const geo =
         env.GEO_PROVIDER === "maxmind"
-            ? await MaxMindGeoLocator.open(env.GEOIP_DB_PATH!, env.GEOIP_ASN_DB_PATH)
+            ? await MaxMindGeoLocator.open(env.GEOIP_DB_PATH!, env.GEOIP_ASN_DB_PATH, rules.networks)
             : new IpApiGeoLocator();
     // En local, les clics viennent de 127.0.0.1 : on géolocalise l'adresse publique de la machine.
     return env.NODE_ENV === "development" ? new LocalNetworkGeoLocator(geo) : geo;
@@ -132,6 +135,8 @@ async function createGeoLocator(env: Env): Promise<IGeoLocator> {
 
 export async function createContainer(env: Env, overrides: ContainerOverrides = {}) {
     const logger = overrides.logger ?? pino({ level: env.LOG_LEVEL });
+    // Données de détection hors du code (ADR-009) : un fichier invalide arrête le démarrage.
+    const detectionRules = overrides.detectionRules ?? loadDetectionRules(env.DETECTION_RULES_FILE);
     const prisma = new PrismaClient();
     const redis = redisConnection(env);
     const redisSubscriber = redisConnection(env);
@@ -139,7 +144,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     const bullmq = overrides.jobs ? null : new BullMQJobQueue(redis);
     const jobs: IJobQueue = overrides.jobs ?? bullmq!;
     const eventBus = overrides.eventBus ?? new RedisEventBus(redis, redisSubscriber, logger);
-    const geo = overrides.geo ?? (await createGeoLocator(env));
+    const geo = overrides.geo ?? (await createGeoLocator(env, detectionRules));
     const registry =
         overrides.registry !== undefined
             ? overrides.registry
@@ -167,7 +172,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         : env.threatFeeds.map((f) => new TextFeedSource(f.name, f.url, redis, logger));
     const threatSources: IThreatSource[] = overrides.threatSources ?? [
         ...feeds,
-        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis)] : []),
+        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis, detectionRules.scores.urlhaus_known)] : []),
         ...(env.SAFE_BROWSING_API_KEY ? [new SafeBrowsingSource(env.SAFE_BROWSING_API_KEY)] : []),
     ];
     const httpResolver = new HttpRedirectResolver(env.ALLOW_PRIVATE_WEBHOOK_URLS);
@@ -229,6 +234,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         {
             ownHost: publicUrl.hostname.toLowerCase(),
             protectedDomains: env.PROTECTED_DOMAINS,
+            rules: detectionRules,
             allowlist: env.SCAN_ALLOWLIST,
             blocklist: env.SCAN_BLOCKLIST,
             thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE },
@@ -253,7 +259,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     // Mode par défaut d'un workspace sans politique : celui du serveur (ADR-007).
     const policies = new SecurityPolicies(
         repos.securityPolicies,
-        { serverDefault: env.CLICK_PROTECTION ? "PROTECT" : "OFF", thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE } },
+        { serverDefault: env.CLICK_PROTECTION ? "PROTECT" : "OFF", thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE }, rules: detectionRules },
         audit,
     );
     const safeLinks = new SafeLinks(derivedKey("safelink"), env.PUBLIC_BASE_URL, protection, [

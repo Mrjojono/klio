@@ -3,6 +3,7 @@ import type { NetworkType } from "../../domain/entities/ClickEvent";
 import type { GeoData } from "../../domain/repositories";
 import type { IGeoLocator } from "../../domain/services";
 import { isPrivateIp } from "../security/WebhookUrlPolicy";
+import type { DetectionRules } from "../../domain/security/rules";
 import { networkFromOrg } from "./network";
 
 export function isPublicIp(ip: string): boolean {
@@ -31,14 +32,15 @@ export class MaxMindGeoLocator implements IGeoLocator {
     private constructor(
         private readonly city: Reader<CityResponse>,
         private readonly asn: Reader<AsnResponse> | null,
+        private readonly networks: DetectionRules["networks"],
     ) {}
 
-    static async open(cityPath: string, asnPath?: string): Promise<MaxMindGeoLocator> {
+    static async open(cityPath: string, asnPath: string | undefined, networks: DetectionRules["networks"]): Promise<MaxMindGeoLocator> {
         const [city, asn] = await Promise.all([
             maxmind.open<CityResponse>(cityPath),
             asnPath ? maxmind.open<AsnResponse>(asnPath) : Promise.resolve(null),
         ]);
-        return new MaxMindGeoLocator(city, asn);
+        return new MaxMindGeoLocator(city, asn, networks);
     }
 
     lookupSync(ip: string): GeoData | null {
@@ -55,7 +57,7 @@ export class MaxMindGeoLocator implements IGeoLocator {
             timezone: res?.location?.time_zone ?? null,
             asn: as?.autonomous_system_number ?? null,
             asOrg,
-            network: asOrg ? networkFromOrg(asOrg) : null,
+            network: asOrg ? networkFromOrg(asOrg, this.networks) : null,
         };
     }
 

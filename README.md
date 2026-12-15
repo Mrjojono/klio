@@ -412,6 +412,21 @@ bun run test:contracts       # contrat (Hardhat)
 bun run typecheck
 ```
 
+## Données de détection
+
+Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, mémoire du projet). Ils sont dans `config/detection.json`, validé au démarrage par un schéma Zod : un champ invalide ou un poids manquant arrête le démarrage, avec le nom du champ.
+
+| Clé | Contenu |
+|---|---|
+| `brands` | Marques très imitées (mot cherché → domaines officiels), détectées sans `PROTECTED_DOMAINS` |
+| `phishingWords`, `riskySuffixes` | Mots d'hameçonnage, extensions jetables |
+| `confusables` | Caractères trompeurs (homographes) |
+| `shorteners` | Raccourcisseurs suivis avec `RESOLVE_REDIRECTS=shorteners` |
+| `networks` | Fragments de noms d'opérateurs : hébergeurs (clics automatiques), mobiles |
+| `scores`, `limits` | Poids de chaque indice et seuils (âge du domaine, sous-domaines…) |
+
+Pour l'adapter sans toucher au code : copie le fichier, modifie-le, puis indique son chemin dans `DETECTION_RULES_FILE`. Les clés `$comment` servent de documentation et sont ignorées.
+
 ## Déploiement (Render + Vercel)
 
 - **Backend sur Render** : `render.yaml` (Render > New > Blueprint > ce dépôt) crée l'API (`klio-api`) et Redis (Key Value, `noeviction` pour BullMQ), en offre gratuite. PostgreSQL est chez Neon (projet `klio`, Frankfurt) : `DATABASE_URL` est demandée à la création, avec la chaîne directe (sans `-pooler`). L'image vient du `Dockerfile` : elle télécharge les bases DB-IP, puis `scripts/start.sh` applique les migrations et démarre l'API. Avec `RUN_WORKERS=true`, les workers tournent dans le même conteneur, sans seconde copie de la base de géolocalisation : environ 290 Mo sur 512.
