@@ -1,10 +1,18 @@
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { resolveLink } from "../../../application/links/resolveLink";
 import type { Container } from "../../../container";
-import { DomainError } from "../../../domain/errors";
+import { roleAtLeast, type Principal } from "../../../domain/entities/Account";
+import { DomainError, ForbiddenError } from "../../../domain/errors";
 import { presentLink } from "../presenters";
 import { BulkCreateResponse, LinkPageResponse, LinkResponse } from "../responses";
 import { BulkCreateBody, CreateLinkBody, LinkParams, ListLinksQuery, UpdateLinkBody } from "../schemas";
+
+/** Baisser ou relever la protection d'un lien est une décision d'admin (ADR-007). */
+function checkSecurityOverride(p: Principal, body: { securityMode?: unknown }) {
+    if (body.securityMode !== undefined && !roleAtLeast(p.role, "ADMIN")) {
+        throw new ForbiddenError("Only admins change a link's security mode");
+    }
+}
 
 export function linkRoutes(c: Container): FastifyPluginAsyncZod {
     const base = c.env.PUBLIC_BASE_URL;
@@ -15,7 +23,8 @@ export function linkRoutes(c: Container): FastifyPluginAsyncZod {
             "/links",
             { schema: { tags, summary: "Create a link", body: CreateLinkBody, response: { 201: LinkResponse } } },
             async (req, reply) => {
-                const { link, generatedWebhookSecret } = await c.useCases.createLink.execute(req.body);
+                checkSecurityOverride(req.principal, req.body);
+                const { link, generatedWebhookSecret } = await c.useCases.createLink.execute(req.body, req.principal);
                 return reply.code(201).send(presentLink(link, base, { webhookSecret: generatedWebhookSecret }));
             },
         );
@@ -27,7 +36,8 @@ export function linkRoutes(c: Container): FastifyPluginAsyncZod {
                 const results = [];
                 for (const [index, input] of req.body.links.entries()) {
                     try {
-                        const { link, generatedWebhookSecret } = await c.useCases.createLink.execute(input);
+                        checkSecurityOverride(req.principal, input);
+                        const { link, generatedWebhookSecret } = await c.useCases.createLink.execute(input, req.principal);
                         results.push({ index, ok: true, link: presentLink(link, base, { webhookSecret: generatedWebhookSecret }) });
                     } catch (err) {
                         if (!(err instanceof DomainError)) throw err;
@@ -43,23 +53,26 @@ export function linkRoutes(c: Container): FastifyPluginAsyncZod {
             { schema: { tags, summary: "List links (cursor pagination)", querystring: ListLinksQuery, response: { 200: LinkPageResponse } } },
             async (req) => {
                 const { q, ...rest } = req.query;
-                const page = await c.repos.links.list({ ...rest, search: q });
+                const page = await c.repos.links.list({ ...rest, search: q, workspaceId: req.principal.workspaceId });
                 return { items: page.items.map((l) => presentLink(l, base)), nextCursor: page.nextCursor };
             },
         );
 
         app.get("/links/:ref", { schema: { tags, params: LinkParams, response: { 200: LinkResponse } } }, async (req) =>
-            presentLink(await resolveLink(c.repos.links, req.params.ref), base),
+            presentLink(await resolveLink(c.repos.links, req.params.ref, req.principal), base),
         );
 
         app.patch(
             "/links/:ref",
             { schema: { tags, summary: "Update a link (null clears a field)", params: LinkParams, body: UpdateLinkBody, response: { 200: LinkResponse } } },
-            async (req) => presentLink(await c.useCases.updateLink.execute(req.params.ref, req.body), base),
+            async (req) => {
+                checkSecurityOverride(req.principal, req.body);
+                return presentLink(await c.useCases.updateLink.execute(req.params.ref, req.body, req.principal), base);
+            },
         );
 
         app.delete("/links/:ref", { schema: { tags, params: LinkParams } }, async (req, reply) => {
-            const link = await resolveLink(c.repos.links, req.params.ref);
+            const link = await resolveLink(c.repos.links, req.params.ref, req.principal);
             await c.repos.links.delete(link.id);
             return reply.code(204).send();
         });

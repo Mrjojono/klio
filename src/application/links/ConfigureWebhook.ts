@@ -1,3 +1,4 @@
+import type { Scope } from "../../domain/entities/Account";
 import type { Link } from "../../domain/entities/Link";
 import type { ILinkRepository } from "../../domain/repositories";
 import type { IWebhookUrlPolicy } from "../../domain/services";
@@ -13,9 +14,10 @@ export class ConfigureWebhookUseCase {
     async set(
         ref: string,
         url: string,
-        secret?: string | null,
+        secret: string | null | undefined,
+        scope: Scope,
     ): Promise<{ link: Link; generatedSecret: string | null }> {
-        const link = await resolveLink(this.links, ref);
+        const link = await resolveLink(this.links, ref, scope);
         await this.policy.assertAllowed(url);
 
         const generatedSecret = secret ? null : generateWebhookSecret();
@@ -25,8 +27,8 @@ export class ConfigureWebhookUseCase {
         return { link: updated, generatedSecret };
     }
 
-    async remove(ref: string): Promise<Link> {
-        const link = await resolveLink(this.links, ref);
+    async remove(ref: string, scope: Scope): Promise<Link> {
+        const link = await resolveLink(this.links, ref, scope);
         return this.links.update(link.with({ webhookUrl: null, webhookSecret: null }));
     }
 }

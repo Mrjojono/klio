@@ -1,3 +1,4 @@
+import { shortUrlOf } from "../presenters";
 import { readFile } from "node:fs/promises";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import QRCode from "qrcode";
@@ -121,8 +122,9 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
             { schema: { tags: ["links"], summary: "QR code of the short link", params: CodeParams, querystring: QrQuery } },
             async (req, reply) => {
                 const link = await c.repos.links.findByCode(req.params.code);
-                if (!link) throw new NotFoundError("Link");
-                const url = `${base}/${link.code}`;
+                const via = await c.domains.match(req.hostname);
+                if (!link || (via && link.domainHost !== via.hostname)) throw new NotFoundError("Link");
+                const url = shortUrlOf(link, base);
                 const options = { errorCorrectionLevel: "H" as const, margin: 2, width: req.query.size };
                 reply.header("cache-control", "public, max-age=86400");
                 if (req.query.format === "svg") {
@@ -133,7 +135,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
         );
 
         const redirect = async (
-            req: { params: { code: string }; query: unknown; ip: string; headers: Record<string, unknown> },
+            req: { params: { code: string }; query: unknown; ip: string; hostname: string; headers: Record<string, unknown> },
             reply: import("fastify").FastifyReply,
             password?: string,
         ) => {
@@ -150,6 +152,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                     ack,
                     language: languageOf(req.headers),
                     edgeCountryCode: c.env.trustProxy ? edgeCountryOf(req.headers) : null,
+                    viaDomain: (await c.domains.match(req.hostname))?.hostname ?? null,
                 });
                 reply.header("cache-control", "private, no-store").header("x-robots-tag", "noindex");
                 switch (outcome.kind) {
@@ -162,7 +165,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                             .type("text/html; charset=utf-8")
                             .send(passwordPage(code, outcome.invalid));
                     case "preview":
-                        return reply.type("text/html; charset=utf-8").send(previewPage(outcome.link, `${base}/${code}`));
+                        return reply.type("text/html; charset=utf-8").send(previewPage(outcome.link, shortUrlOf(outcome.link, base)));
                     case "warning": {
                         const params = new URLSearchParams({ ...query, [ACK_PARAM]: outcome.ack });
                         return reply

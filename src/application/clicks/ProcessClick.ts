@@ -47,7 +47,7 @@ export class ProcessClickUseCase {
         const view = clickView({ ...click, ...(geo ?? {}), isBot, enrichedAt: now });
 
         await this.bus
-            .publish(CLICKS_CHANNEL, { type: "click", linkId: link.id, code: link.code, click: view })
+            .publish(CLICKS_CHANNEL, { type: "click", workspaceId: link.workspaceId, linkId: link.id, code: link.code, click: view })
             .catch((err) => this.logger.warn({ err }, "realtime publish failed"));
 
         if (!isBot) {

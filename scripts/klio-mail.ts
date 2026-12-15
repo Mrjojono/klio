@@ -10,7 +10,7 @@
  *       Boîte « verif@ » (alias pipe) : transmet le message au vérificateur, qui répond
  *       à l'expéditeur.
  *
- * Variables : KLIO_URL (ex. http://127.0.0.1:3000), KLIO_API_KEY (= ADMIN_API_KEY),
+ * Variables : KLIO_URL (ex. http://127.0.0.1:3000), KLIO_API_KEY (clé d'API de workspace `klio_…` ou ADMIN_API_KEY),
  * KLIO_SENDMAIL (défaut /usr/sbin/sendmail), KLIO_ON_ERROR = deliver | tempfail
  * (défaut deliver : en cas de panne de Klio, le message part sans réécriture).
  */

@@ -135,6 +135,8 @@ export interface IIpPrivacy {
 
 export type ClickRealtimeEvent = {
     type: "click";
+    /** Filtre du flux SSE : chaque workspace ne voit que ses clics. */
+    workspaceId: string;
     linkId: string;
     code: string;
     click: Record<string, unknown>;
@@ -181,4 +183,10 @@ export interface IAnchorRegistry {
     waitForReceipt(txHash: `0x${string}`): Promise<AnchorReceipt>;
     anchoredAt(root: `0x${string}`): Promise<Date | null>;
     verifyLeaf(root: `0x${string}`, leaf: `0x${string}`, proof: `0x${string}`[]): Promise<boolean>;
+}
+
+/** Résolution DNS des enregistrements TXT (preuve de propriété d'un domaine, ADR-008). */
+export interface IDnsTxtResolver {
+    /** Chaînes TXT de `name` ; tableau vide si le nom n'existe pas. */
+    resolveTxt(name: string): Promise<string[]>;
 }

@@ -1,20 +1,30 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import type { Authenticator, Credentials, Identity } from "../../application/accounts/Authenticator";
+import { roleAtLeast, type Principal, type WorkspaceRole } from "../../domain/entities/Account";
+import { ForbiddenError } from "../../domain/errors";
 import { errorBody } from "./errors";
 
 export const SESSION_COOKIE = "klio_session";
-export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 /** En-tête exigé pour les écritures authentifiées par cookie : impose un preflight CORS (anti-CSRF). */
 export const CSRF_HEADER = "x-requested-with";
+/** Workspace visé par la requête (id ou slug). `?workspace=` en GET pour SSE et téléchargements. */
+export const WORKSPACE_HEADER = "x-klio-workspace";
 
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
-function digest(value: string): Buffer {
-    return createHash("sha256").update(value).digest();
-}
-
-function safeEqual(a: string, b: string): boolean {
-    return timingSafeEqual(digest(a), digest(b));
+declare module "fastify" {
+    interface FastifyRequest {
+        identity: Identity;
+        principal: Principal;
+    }
+    interface FastifyContextConfig {
+        /** Rôle minimal (défaut : VIEWER en lecture, MEMBER en écriture). */
+        role?: WorkspaceRole;
+        /** Réservé au super-admin (flux, ancrage, contrat). */
+        platform?: boolean;
+        /** La route n'agit sur aucun workspace (liste ou création de workspaces). */
+        noWorkspace?: boolean;
+    }
 }
 
 function providedKey(req: FastifyRequest): string | null {
@@ -30,6 +40,16 @@ function providedKey(req: FastifyRequest): string | null {
     return null;
 }
 
+function requestedWorkspace(req: FastifyRequest): string | null {
+    const header = req.headers[WORKSPACE_HEADER];
+    if (typeof header === "string" && header) return header;
+    if (req.method === "GET") {
+        const ws = (req.query as Record<string, unknown> | undefined)?.workspace;
+        if (typeof ws === "string" && ws) return ws;
+    }
+    return null;
+}
+
 export function readCookie(req: FastifyRequest, name: string): string | null {
     for (const part of (req.headers.cookie ?? "").split(";")) {
         const [k, ...v] = part.trim().split("=");
@@ -38,55 +58,34 @@ export function readCookie(req: FastifyRequest, name: string): string | null {
     return null;
 }
 
-/**
- * Sessions sans stockage : `v1.<expiration>.<hmac>`, signées avec une clé dérivée de
- * ADMIN_API_KEY. Changer la clé admin invalide donc toutes les sessions.
- */
-export class Sessions {
-    private readonly key: Buffer;
-
-    constructor(apiKey: string) {
-        this.key = createHmac("sha256", apiKey).update("klio:session").digest();
-    }
-
-    issue(now = Date.now()): { token: string; expiresAt: Date } {
-        const exp = now + SESSION_TTL_MS;
-        return { token: `v1.${exp}.${this.sign(exp)}`, expiresAt: new Date(exp) };
-    }
-
-    verify(token: string | null, now = Date.now()): boolean {
-        const [v, exp, sig] = token?.split(".") ?? [];
-        if (v !== "v1" || !exp || !sig || Number(exp) < now) return false;
-        return safeEqual(sig, this.sign(Number(exp)));
-    }
-
-    private sign(exp: number): string {
-        return createHmac("sha256", this.key).update(`v1.${exp}`).digest("base64url");
-    }
-}
-
-function unauthorized(reply: FastifyReply, message = "Missing or invalid API key") {
-    return reply.code(401).header("www-authenticate", "Bearer").send(errorBody("UNAUTHORIZED", message));
+export function credentials(req: FastifyRequest): Credentials {
+    return { token: providedKey(req), session: readCookie(req, SESSION_COOKIE) };
 }
 
 /**
- * Clé admin optionnelle : sans ADMIN_API_KEY, l'API de gestion reste ouverte.
- * Accepte la clé (scripts, intégrations) ou le cookie de session (console web).
+ * Authentifie chaque requête de /api, choisit le workspace et vérifie le rôle.
+ * Clé d'API (Bearer, x-api-key, ?api_key en GET), cookie de session de la console,
+ * ou mode ouvert tant qu'il n'y a ni ADMIN_API_KEY ni compte.
  */
-export function adminGuard(apiKey: string | undefined, sessions: Sessions | null) {
+export function authGuard(auth: Authenticator) {
     return async (req: FastifyRequest, reply: FastifyReply) => {
-        if (!apiKey) return;
-        const key = providedKey(req);
-        if (key) return safeEqual(key, apiKey) ? undefined : unauthorized(reply);
-        if (!sessions?.verify(readCookie(req, SESSION_COOKIE))) return unauthorized(reply);
-        if (UNSAFE.has(req.method) && !req.headers[CSRF_HEADER]) {
+        const creds = credentials(req);
+        const identity = await auth.identify(creds);
+        req.identity = identity;
+
+        const bySession = !creds.token && identity.kind !== "open";
+        if (bySession && UNSAFE.has(req.method) && !req.headers[CSRF_HEADER]) {
             return reply.code(403).send(errorBody("CSRF", `Header ${CSRF_HEADER} required for cookie sessions`));
         }
-    };
-}
 
-export function checkApiKey(apiKey: string, candidate: string): boolean {
-    return safeEqual(candidate, apiKey);
+        const config = req.routeOptions.config;
+        if (config.platform && !identity.superAdmin) throw new ForbiddenError("Platform administrators only");
+        if (config.noWorkspace) return;
+
+        req.principal = await auth.principal(identity, requestedWorkspace(req));
+        const min = config.role ?? (UNSAFE.has(req.method) ? "MEMBER" : "VIEWER");
+        if (!roleAtLeast(req.principal.role, min)) throw new ForbiddenError(`This action needs the ${min} role`);
+    };
 }
 
 /** Retire la clé des URL journalisées. */

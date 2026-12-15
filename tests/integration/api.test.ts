@@ -10,6 +10,7 @@ import { createContainer, type Container } from "../../src/container";
 import { buildApp } from "../../src/interface/http/app";
 import type { IThreatSource, MailMessage } from "../../src/domain/services";
 import { RecordingJobs } from "../helpers/fakes";
+import { DEFAULT_WORKSPACE_ID } from "../../src/domain/entities/Account";
 
 /** Flux de menaces factice : toute URL sur evil.example est listée. */
 const fakeFeed: IThreatSource = {
@@ -31,6 +32,8 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
     const jobs = new RecordingJobs();
     const sent: MailMessage[] = [];
     const auth = { authorization: `Bearer ${ADMIN_KEY}` };
+    /** DNS factice : TXT par nom. */
+    const txt = new Map<string, string[]>();
 
     beforeAll(async () => {
         process.env.DATABASE_URL = TEST_DB;
@@ -53,6 +56,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
             SCAN_CACHE_TTL_MINUTES: "0",
             SMTP_URL: "smtp://unused.invalid",
             MAIL_FROM: "verif@entreprise.fr",
+            METRICS_TOKEN: "metrics-token-for-tests",
         });
         c = await createContainer(env, {
             jobs,
@@ -65,6 +69,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
             domainAge: null,
             screenshotter: null,
             mailer: { send: async (m) => void sent.push(m) },
+            dns: { resolveTxt: async (name) => txt.get(name) ?? [] },
         });
         app = await buildApp(c, { rateLimit: false });
     });
@@ -72,9 +77,11 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
     beforeEach(async () => {
         jobs.jobs.length = 0;
         sent.length = 0;
+        txt.clear();
         await c.prisma.$executeRawUnsafe(
-            'TRUNCATE "Conversion", "WebhookDelivery", "ClickEvent", "Anchor", "Link", "UrlScan", "SecurityEvent", "AbuseReport", "PhishingCampaign", "AuditEntry" CASCADE',
+            'TRUNCATE "Conversion", "WebhookDelivery", "ClickEvent", "Anchor", "Link", "UrlScan", "SecurityEvent", "AbuseReport", "PhishingCampaign", "AuditEntry", "Membership", "ApiKey", "Invitation", "User", "SecurityPolicy", "Domain" CASCADE',
         );
+        await c.prisma.workspace.deleteMany({ where: { id: { not: DEFAULT_WORKSPACE_ID } } });
     });
 
     afterAll(async () => {
@@ -126,6 +133,102 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(del.statusCode).toBe(204);
         const after = (await app.inject({ method: "GET", url: `/api/links/${link.id}`, headers: auth })).json();
         expect(after).toMatchObject({ webhookUrl: null, webhookConfigured: false });
+    });
+
+    it("API pour intégrateurs : /api/v1, Idempotency-Key, métriques", async () => {
+        const v1 = await app.inject({ method: "GET", url: "/api/v1/links?limit=5", headers: auth });
+        expect(v1.statusCode).toBe(200);
+        expect(v1.headers["klio-api-version"]).toBe("1");
+
+        const post = (body: object, key: string) =>
+            app.inject({ method: "POST", url: "/api/v1/links", headers: { ...auth, "idempotency-key": key }, payload: body });
+        // Clé unique par exécution : Redis la garde 24 h, au-delà du TRUNCATE de la base.
+        const key = `order-${crypto.randomUUID()}`;
+        const first = await post({ targetUrl: "https://example.com/idem" }, key);
+        const again = await post({ targetUrl: "https://example.com/idem" }, key);
+        expect(first.statusCode).toBe(201);
+        expect(again.statusCode).toBe(201);
+        expect(again.headers["idempotent-replayed"]).toBe("true");
+        expect(again.json().id).toBe(first.json().id);
+        expect(await c.prisma.link.count({ where: { targetUrl: "https://example.com/idem" } })).toBe(1);
+        expect((await post({ targetUrl: "https://example.com/other" }, key)).statusCode).toBe(422);
+        expect((await post({ targetUrl: "https://example.com/x" }, "bad key")).statusCode).toBe(400);
+
+        expect((await app.inject({ method: "GET", url: "/metrics" })).statusCode).toBe(401);
+        const metrics = await app.inject({ method: "GET", url: "/metrics", headers: { authorization: "Bearer metrics-token-for-tests" } });
+        expect(metrics.statusCode).toBe(200);
+        expect(metrics.body).toContain('klio_http_requests_total{method="POST",route="/api/links",status="201"}');
+        expect(metrics.body).toContain("klio_http_request_duration_seconds_bucket");
+    });
+
+    it("webhooks : file des échecs du workspace, fiabilité, relance groupée", async () => {
+        const link = await create({ targetUrl: "https://example.com/hooked", webhookUrl: "https://hooks.example.com", alias: "hooked" });
+        const base = { linkId: link.id, clickId: null, event: "webhook.test", payload: { id: "p", type: "webhook.test", createdAt: new Date().toISOString(), data: {} } };
+        await c.prisma.webhookDelivery.createMany({
+            data: [
+                { ...base, id: crypto.randomUUID(), status: "FAILED", attempts: 8, lastStatusCode: 500, lastError: "HTTP 500" },
+                { ...base, id: crypto.randomUUID(), status: "DELIVERED", attempts: 2, deliveredAt: new Date() },
+                { ...base, id: crypto.randomUUID(), status: "DELIVERED", attempts: 1, deliveredAt: new Date() },
+            ],
+        });
+        const dead = (await app.inject({ method: "GET", url: "/api/webhooks/deliveries?status=FAILED", headers: auth })).json();
+        expect(dead.items).toHaveLength(1);
+        expect(dead.items[0]).toMatchObject({ linkCode: "hooked", status: "FAILED", lastError: "HTTP 500" });
+
+        const rel = (await app.inject({ method: "GET", url: "/api/webhooks/reliability?days=7", headers: auth })).json();
+        expect(rel).toMatchObject({ total: 3, delivered: 2, failed: 1, avgAttempts: 1.5, failingLinks: [{ code: "hooked", failed: 1 }] });
+        expect(rel.successRate).toBeCloseTo(2 / 3);
+
+        jobs.jobs.length = 0;
+        const retry = await app.inject({ method: "POST", url: "/api/webhooks/deliveries/retry-failed", headers: auth, payload: {} });
+        expect(retry.statusCode).toBe(202);
+        expect(retry.json<{ queued: number }>()).toEqual({ queued: 1 });
+        expect(jobs.jobs.filter((j) => j.name === "webhook.deliver")).toHaveLength(1);
+        expect((await app.inject({ method: "GET", url: "/api/webhooks/deliveries?status=FAILED", headers: auth })).json().items).toHaveLength(0);
+    });
+
+    it("domaines personnalisés : vérification DNS, liens, isolation des hôtes", async () => {
+        const json = (r: { json(): unknown }) => r.json() as Record<string, any>;
+        const added = await app.inject({ method: "POST", url: "/api/domains", headers: auth, payload: { hostname: "Go.Acme-Corp.com", rootRedirectUrl: "https://acme-corp.com/" } });
+        expect(added.statusCode).toBe(201);
+        const domain = json(added);
+        expect(domain).toMatchObject({ hostname: "go.acme-corp.com", verified: false, dns: { txt: { name: "_klio.go.acme-corp.com" }, cname: { target: "klio.test" } } });
+
+        // Non vérifié : refusé sur un lien, pas de certificat.
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: auth, payload: { targetUrl: "https://acme-corp.com/promo", domain: "go.acme-corp.com" } })).statusCode).toBe(422);
+        expect((await app.inject({ method: "GET", url: "/.well-known/klio/domain-check?domain=go.acme-corp.com" })).statusCode).toBe(404);
+
+        txt.set("_klio.go.acme-corp.com", [domain.dns.txt.value]);
+        expect(json(await app.inject({ method: "POST", url: `/api/domains/${domain.id}/verify`, headers: auth }))).toMatchObject({ verified: true });
+        expect((await app.inject({ method: "GET", url: "/.well-known/klio/domain-check?domain=go.acme-corp.com" })).statusCode).toBe(200);
+
+        const branded = await create({ targetUrl: "https://acme-corp.com/promo", alias: "promo", domain: "go.acme-corp.com" });
+        expect(branded).toMatchObject({ domain: "go.acme-corp.com", shortUrl: "https://go.acme-corp.com/promo", qrUrl: "https://klio.test/promo/qr" });
+        await create({ targetUrl: "https://example.com/", alias: "plain1" });
+
+        const onDomain = (url: string) => app.inject({ method: "GET", url, headers: { host: "go.acme-corp.com", "user-agent": DESKTOP } });
+        expect((await onDomain("/promo")).statusCode).toBe(302);
+        expect((await onDomain("/promo")).headers.location).toBe("https://acme-corp.com/promo");
+        // Un lien sans ce domaine, l'API, la console : rien sur le domaine du client.
+        expect((await onDomain("/plain1")).statusCode).toBe(404);
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: { host: "go.acme-corp.com", ...auth } })).statusCode).toBe(404);
+        expect((await onDomain("/verify/promo")).statusCode).toBe(404);
+        expect((await onDomain("/")).headers.location).toBe("https://acme-corp.com/");
+        expect((await onDomain("/promo/qr")).statusCode).toBe(200);
+        // Secours : le lien reste joignable sur l'hôte principal.
+        expect((await click("promo")).statusCode).toBe(302);
+
+        // Un autre workspace ne peut pas s'en servir ; supprimer un domaine utilisé : 409.
+        const ws = json(await app.inject({ method: "POST", url: "/api/workspaces", headers: auth, payload: { name: "Other" } }));
+        const other = { ...auth, "x-klio-workspace": ws.id };
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: other, payload: { targetUrl: "https://x.example/", domain: "go.acme-corp.com" } })).statusCode).toBe(422);
+        expect(json(await app.inject({ method: "GET", url: "/api/domains", headers: other })).items).toEqual([]);
+        expect((await app.inject({ method: "DELETE", url: `/api/domains/${domain.id}`, headers: auth })).statusCode).toBe(409);
+
+        // Retour à l'hôte principal, puis suppression.
+        const moved = await app.inject({ method: "PATCH", url: "/api/links/promo", headers: auth, payload: { domain: null } });
+        expect(json(moved)).toMatchObject({ domain: null, shortUrl: "https://klio.test/promo" });
+        expect((await app.inject({ method: "DELETE", url: `/api/domains/${domain.id}`, headers: auth })).statusCode).toBe(204);
     });
 
     it("trace, enrichit, compte et exporte les clics", async () => {
@@ -237,7 +340,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(setCookie).toContain("SameSite=Strict");
         const cookie = setCookie.split(";")[0]!;
 
-        expect((await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } })).json() as unknown).toEqual({ required: true, authenticated: true });
+        expect((await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie } })).json() as unknown).toMatchObject({ required: true, authenticated: true, method: "admin", superAdmin: true });
         expect((await app.inject({ method: "GET", url: "/api/links", headers: { cookie } })).statusCode).toBe(200);
         const payload = { targetUrl: "https://example.com" };
         expect((await app.inject({ method: "POST", url: "/api/links", headers: { cookie }, payload })).statusCode).toBe(403);
@@ -245,6 +348,77 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
 
         const out = await app.inject({ method: "POST", url: "/api/auth/logout" });
         expect(String(out.headers["set-cookie"])).toContain("Max-Age=0");
+    });
+
+    it("multi-tenant : premier compte, invitation, clés d'API, isolation entre workspaces", async () => {
+        const json = (r: { json(): unknown }) => r.json() as Record<string, any>;
+        const status0 = json(await app.inject({ method: "GET", url: "/api/auth/session" }));
+        expect(status0).toMatchObject({ required: true, authenticated: false, setupRequired: true, setupNeedsAdminKey: true });
+
+        // Premier compte : super-admin, owner du workspace par défaut.
+        const setup = await app.inject({
+            method: "POST",
+            url: "/api/auth/setup",
+            payload: { email: "Owner@Example.com", name: "Owner", password: "correct horse battery", adminKey: ADMIN_KEY },
+        });
+        expect(setup.statusCode).toBe(201);
+        const ownerCookie = String(setup.headers["set-cookie"]).split(";")[0]!;
+        const owner = { cookie: ownerCookie, "x-requested-with": "klio" };
+        const session = json(await app.inject({ method: "GET", url: "/api/auth/session", headers: { cookie: ownerCookie } }));
+        expect(session).toMatchObject({ method: "user", superAdmin: true, user: { email: "owner@example.com" } });
+        expect(session.workspaces.map((w: { slug: string }) => w.slug)).toEqual(["default"]);
+
+        // Second workspace, avec son lien.
+        const ws = json(await app.inject({ method: "POST", url: "/api/workspaces", headers: owner, payload: { name: "Acme Corp" } }));
+        expect(ws).toMatchObject({ slug: "acme-corp", role: "OWNER" });
+        const inAcme = { ...owner, "x-klio-workspace": ws.id };
+        const acmeLink = json(await app.inject({ method: "POST", url: "/api/links", headers: inAcme, payload: { targetUrl: "https://acme.example/", alias: "acme1" } }));
+        const defaultLink = json(await app.inject({ method: "POST", url: "/api/links", headers: auth, payload: { targetUrl: "https://example.com/", alias: "dflt1" } }));
+        await app.inject({ method: "GET", url: "/acme1", headers: { "user-agent": DESKTOP } });
+
+        // Clé d'API VIEWER d'Acme : lecture d'Acme seulement.
+        const created = await app.inject({ method: "POST", url: "/api/workspace/api-keys", headers: inAcme, payload: { name: "dashboard", role: "VIEWER" } });
+        expect(created.statusCode).toBe(201);
+        const { key, id: keyId } = json(created);
+        const viewer = { authorization: `Bearer ${key}` };
+        const listed = json(await app.inject({ method: "GET", url: "/api/links", headers: viewer }));
+        expect(listed.items.map((l: { code: string }) => l.code)).toEqual(["acme1"]);
+        const overview = json(await app.inject({ method: "GET", url: "/api/overview", headers: viewer }));
+        expect(overview.links.total).toBe(1);
+        expect(overview.topLinks.map((l: { code: string }) => l.code)).toEqual(["acme1"]);
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: viewer, payload: { targetUrl: "https://x.example/" } })).statusCode).toBe(403);
+        expect((await app.inject({ method: "GET", url: "/api/workspace/api-keys", headers: viewer })).statusCode).toBe(403);
+        expect((await app.inject({ method: "POST", url: "/api/anchors/run", headers: viewer })).statusCode).toBe(403);
+
+        // Rien d'un autre workspace n'est visible : 404, ni par id, ni par code.
+        for (const url of [`/api/links/${defaultLink.id}`, "/api/links/dflt1", "/api/links/dflt1/stats", "/api/links/dflt1/clicks"]) {
+            expect((await app.inject({ method: "GET", url, headers: viewer })).statusCode).toBe(404);
+        }
+        expect((await app.inject({ method: "GET", url: `/api/links/${acmeLink.id}`, headers: auth })).statusCode).toBe(404);
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: { ...viewer, "x-klio-workspace": "default" } })).statusCode).toBe(403);
+        expect((await app.inject({ method: "DELETE", url: "/api/links/acme1", headers: auth })).statusCode).toBe(404);
+        // La clé admin peut viser Acme explicitement.
+        expect((await app.inject({ method: "GET", url: "/api/links/acme1", headers: { ...auth, "x-klio-workspace": "acme-corp" } })).statusCode).toBe(200);
+
+        // Invitation : nouveau membre d'Acme seulement.
+        const invite = json(await app.inject({ method: "POST", url: "/api/workspace/invitations", headers: inAcme, payload: { email: "dev@acme.example", role: "MEMBER" } }));
+        const accepted = await app.inject({ method: "POST", url: "/api/auth/invitations/accept", payload: { token: invite.token, name: "Dev", password: "another long password" } });
+        expect(accepted.statusCode).toBe(200);
+        expect(json(accepted).workspaceId).toBe(ws.id);
+        const dev = { cookie: String(accepted.headers["set-cookie"]).split(";")[0]!, "x-requested-with": "klio" };
+        expect(json(await app.inject({ method: "GET", url: "/api/links", headers: dev })).items).toHaveLength(1);
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: { ...dev, "x-klio-workspace": "default" } })).statusCode).toBe(404);
+        expect((await app.inject({ method: "POST", url: "/api/workspace/invitations", headers: dev, payload: { email: "x@acme.example" } })).statusCode).toBe(403);
+        const members = json(await app.inject({ method: "GET", url: "/api/workspace/members", headers: inAcme }));
+        expect(members.items.map((m: { email: string; role: string }) => `${m.email}:${m.role}`).sort()).toEqual(["dev@acme.example:MEMBER", "owner@example.com:OWNER"]);
+
+        // Connexion par mot de passe ; clé révoquée refusée.
+        const bad = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "dev@acme.example", password: "wrong password!" } });
+        expect(bad.statusCode).toBe(401);
+        const good = await app.inject({ method: "POST", url: "/api/auth/login", payload: { email: "DEV@acme.example", password: "another long password" } });
+        expect(good.statusCode).toBe(200);
+        expect((await app.inject({ method: "DELETE", url: `/api/workspace/api-keys/${keyId}`, headers: inAcme })).statusCode).toBe(204);
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: viewer })).statusCode).toBe(401);
     });
 
     it("console : tableau de bord global, signalements, registre, flux (schémas de réponse)", async () => {
@@ -354,6 +528,56 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
             payload: { status: "ACTIVE", targetUrl: "https://example.com/" },
         });
         expect(unblocked.json()).toMatchObject({ status: "ACTIVE", security: { blockedReason: null } });
+    });
+
+    it("politique de sécurité du workspace : listes, MONITOR, surcharge par lien, rôles", async () => {
+        const policyUrl = "/api/workspace/security-policy";
+        expect((await app.inject({ method: "GET", url: policyUrl, headers: auth })).json()).toMatchObject({
+            mode: "PROTECT",
+            inherited: true,
+            serverDefault: "PROTECT",
+        });
+
+        // Liste noire du client : blocage au clic, même pour une destination saine ailleurs.
+        await create({ targetUrl: "https://pay.client-blocked.example/", alias: "wsblock" });
+        const put = await app.inject({
+            method: "PUT",
+            url: policyUrl,
+            headers: auth,
+            payload: { mode: "PROTECT", blocklist: ["https://Client-Blocked.example/"] },
+        });
+        expect(put.statusCode).toBe(200);
+        expect(put.json()).toMatchObject({ inherited: false, blocklist: ["client-blocked.example"] });
+        expect((await click("wsblock")).statusCode).toBe(403);
+
+        // MONITOR : le visiteur passe, l'événement est journalisé, le lien reste actif.
+        await app.inject({ method: "PUT", url: policyUrl, headers: auth, payload: { mode: "MONITOR" } });
+        await create({ targetUrl: "https://example.com/", alias: "watched" });
+        await c.prisma.link.update({ where: { code: "watched" }, data: { targetUrl: "https://evil.example/kit" } });
+        expect((await click("watched")).statusCode).toBe(302);
+        const events = (await app.inject({ method: "GET", url: "/api/security/events?action=MONITORED", headers: auth })).json();
+        expect(events.items.map((e: { url: string }) => e.url)).toEqual(["https://evil.example/kit"]);
+        expect((await app.inject({ method: "GET", url: "/api/links/watched", headers: auth })).json().status).toBe("ACTIVE");
+
+        // Surcharge par lien : STRICT sur ce lien malgré le workspace en MONITOR.
+        const strict = await app.inject({ method: "PATCH", url: "/api/links/watched", headers: auth, payload: { securityMode: "STRICT" } });
+        expect(strict.json()).toMatchObject({ securityMode: "STRICT" });
+        expect((await click("watched")).statusCode).toBe(403);
+
+        // Un MEMBER ne baisse ni ne relève la protection.
+        const key = (await app.inject({ method: "POST", url: "/api/workspace/api-keys", headers: auth, payload: { name: "ci", role: "MEMBER" } })).json().key;
+        const member = { authorization: `Bearer ${key}` };
+        expect((await app.inject({ method: "PUT", url: policyUrl, headers: member, payload: { mode: "OFF" } })).statusCode).toBe(403);
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: member, payload: { targetUrl: "https://a.example/", securityMode: "OFF" } })).statusCode).toBe(403);
+        expect((await app.inject({ method: "PATCH", url: "/api/links/wsblock", headers: member, payload: { title: "ok" } })).statusCode).toBe(200);
+
+        // Chaque changement est au journal d'audit.
+        const audit = (await app.inject({ method: "GET", url: "/api/audit?kind=policy.changed", headers: auth })).json();
+        expect(audit.items.map((e: { kind: string }) => e.kind)).toEqual(Array(3).fill("policy.changed"));
+        expect(audit.items.map((e: { subjectType: string }) => e.subjectType).sort()).toEqual(["link", "workspace", "workspace"]);
+
+        // Remet le réglage du serveur pour les tests suivants (cache de 30 s).
+        await app.inject({ method: "PUT", url: policyUrl, headers: auth, payload: { mode: "PROTECT" } });
     });
 
     it("vérificateur, liens protégés et réécriture d'e-mail", async () => {

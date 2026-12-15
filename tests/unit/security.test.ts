@@ -4,7 +4,7 @@ import { anonymizeIp, IpPrivacy, normalizeIp } from "../../src/infrastructure/se
 import { ScryptPasswordHasher } from "../../src/infrastructure/security/ScryptPasswordHasher";
 import { isPrivateIp, WebhookUrlPolicy } from "../../src/infrastructure/security/WebhookUrlPolicy";
 import { signWebhook } from "../../src/infrastructure/webhooks/FetchWebhookTransport";
-import { adminGuard, redactUrl, Sessions, SESSION_COOKIE } from "../../src/interface/http/auth";
+import { redactUrl } from "../../src/interface/http/auth";
 
 describe("IP", () => {
     it("normalise les IPv4 mappées en IPv6", () => {
@@ -82,73 +82,7 @@ describe("mots de passe", () => {
     });
 });
 
-describe("clé admin", () => {
-    function fakeReply() {
-        const state = { code: 200, body: undefined as unknown };
-        const reply = {
-            code(c: number) {
-                state.code = c;
-                return reply;
-            },
-            header() {
-                return reply;
-            },
-            send(b: unknown) {
-                state.body = b;
-                return reply;
-            },
-        };
-        return { reply, state };
-    }
-    const req = (headers: Record<string, string>, query: Record<string, string> = {}, method = "GET") =>
-        ({ headers, query, method }) as never;
-
-    it("sans clé configurée, tout passe", async () => {
-        const { reply, state } = fakeReply();
-        await adminGuard(undefined, null)(req({}), reply as never);
-        expect(state.code).toBe(200);
-    });
-
-    it("session par cookie : signée, expirée, CSRF sur les écritures", async () => {
-        const sessions = new Sessions("0123456789abcdef");
-        const guard = adminGuard("0123456789abcdef", sessions);
-        const { token } = sessions.issue();
-        const expired = sessions.issue(Date.now() - 13 * 3_600_000).token;
-        const forged = token.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
-        const cookie = (t: string) => ({ cookie: `other=1; ${SESSION_COOKIE}=${t}` });
-        const cases: [ReturnType<typeof req>, number][] = [
-            [req(cookie(token)), 200],
-            [req(cookie(expired)), 401],
-            [req(cookie(forged)), 401],
-            [req(cookie(token), {}, "POST"), 403],
-            [req({ ...cookie(token), "x-requested-with": "klio" }, {}, "POST"), 200],
-        ];
-        for (const [request, expected] of cases) {
-            const { reply, state } = fakeReply();
-            await guard(request, reply as never);
-            expect(state.code).toBe(expected);
-        }
-        // Une autre clé admin invalide les sessions existantes.
-        expect(new Sessions("another-key-another-key").verify(token)).toBe(false);
-    });
-
-    it("avec clé : 401 sans clé ou mauvaise clé, OK avec Bearer, x-api-key ou ?api_key en GET", async () => {
-        const guard = adminGuard("0123456789abcdef", null);
-        const cases: [ReturnType<typeof req>, number][] = [
-            [req({}), 401],
-            [req({ authorization: "Bearer wrong-key-wrong-key" }), 401],
-            [req({ authorization: "Bearer 0123456789abcdef" }), 200],
-            [req({ "x-api-key": "0123456789abcdef" }), 200],
-            [req({}, { api_key: "0123456789abcdef" }), 200],
-            [req({}, { api_key: "0123456789abcdef" }, "POST"), 401],
-        ];
-        for (const [request, expected] of cases) {
-            const { reply, state } = fakeReply();
-            await guard(request, reply as never);
-            expect(state.code).toBe(expected);
-        }
-    });
-
+describe("journaux", () => {
     it("masque la clé dans les journaux", () => {
         expect(redactUrl("/api/events?link=x&api_key=secret")).toBe("/api/events?link=x&api_key=[redacted]");
     });

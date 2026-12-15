@@ -26,6 +26,7 @@ const workers = [
                 finalAttempt,
             });
             // Une exception fait réessayer BullMQ selon le backoff configuré.
+            c.metrics.webhookDeliveries.inc({ outcome });
             if (outcome === "retry") throw new Error("webhook delivery failed, will retry");
             return outcome;
         },
@@ -125,8 +126,23 @@ log.info(
     "workers started",
 );
 
+// Métriques des workers (livraisons de webhooks…), protégées par le même jeton que l'API.
+const metricsServer =
+    env.WORKERS_METRICS_PORT && env.METRICS_TOKEN
+        ? Bun.serve({
+              port: env.WORKERS_METRICS_PORT,
+              fetch(req) {
+                  const url = new URL(req.url);
+                  if (url.pathname !== "/metrics") return new Response("Not found", { status: 404 });
+                  if (req.headers.get("authorization") !== `Bearer ${env.METRICS_TOKEN}`) return new Response("Unauthorized", { status: 401 });
+                  return new Response(c.metrics.render(), { headers: { "content-type": "text/plain; version=0.0.4" } });
+              },
+          })
+        : null;
+
 async function shutdown(signal: string) {
     log.info({ signal }, "shutting down workers");
+    metricsServer?.stop();
     await Promise.all(workers.map((w) => w.close()));
     await c.close();
     process.exit(0);

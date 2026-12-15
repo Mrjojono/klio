@@ -1,3 +1,4 @@
+import type { Scope } from "../../domain/entities/Account";
 import type { AbuseReason, AbuseReport } from "../../domain/entities/Security";
 import { LinkStatus } from "../../domain/entities/Link";
 import { BusinessRuleError, NotFoundError } from "../../domain/errors";
@@ -50,7 +51,7 @@ export class ReportAbuseUseCase {
 
         const open = await this.reports.countOpen(link.id);
         // Ni détails ni contact dans le journal : ils peuvent contenir des données personnelles.
-        await this.audit?.record("abuse.reported", { type: "abuse_report", id: report.id }, {
+        await this.audit?.record("abuse.reported", { type: "abuse_report", id: report.id, workspaceId: link.workspaceId }, {
             linkId: link.id,
             code: link.code,
             reason: input.reason,
@@ -82,14 +83,14 @@ export class ResolveAbuseReportUseCase {
         private readonly audit: AuditLog | null = null,
     ) {}
 
-    async execute(id: string, action: AbuseResolution, note?: string, now = new Date()): Promise<{ resolved: number }> {
+    async execute(id: string, action: AbuseResolution, note?: string, scope?: Scope, now = new Date()): Promise<{ resolved: number }> {
         const report = await this.reports.findById(id);
         if (!report) throw new NotFoundError("AbuseReport");
+        const link = await this.links.findById(report.linkId);
+        if (!link || (scope && link.workspaceId !== scope.workspaceId)) throw new NotFoundError("AbuseReport");
         if (report.status !== "OPEN") {
             throw new BusinessRuleError("REPORT_ALREADY_RESOLVED", `Report already ${report.status.toLowerCase()}`);
         }
-        const link = await this.links.findById(report.linkId);
-        if (!link) throw new NotFoundError("Link");
 
         let resolved = 1;
         if (action === "dismiss") {
@@ -98,7 +99,7 @@ export class ResolveAbuseReportUseCase {
             await this.lifecycle.block(link, "abuse_confirmed", { reportId: id }, now);
             resolved = await this.reports.resolveOpenForLink(link.id, "ACTIONED", note ?? "link blocked", now);
         }
-        await this.audit?.record("abuse.resolved", { type: "abuse_report", id }, { linkId: link.id, action, resolved }, now);
+        await this.audit?.record("abuse.resolved", { type: "abuse_report", id, workspaceId: link.workspaceId }, { linkId: link.id, action, resolved }, now);
         return { resolved };
     }
 }

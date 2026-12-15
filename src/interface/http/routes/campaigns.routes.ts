@@ -47,11 +47,11 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
                     response: { 201: CampaignResponse },
                 },
             },
-            async (req, reply) => reply.code(201).send(presentCampaign(await admin.create(req.body))),
+            async (req, reply) => reply.code(201).send(presentCampaign(await admin.create(req.body, req.principal))),
         );
 
         app.get("/campaigns", { schema: { tags, summary: "List campaigns", querystring: PageQuery, response: { 200: CampaignPageResponse } } }, async (req) => {
-            const page = await admin.list(req.query);
+            const page = await admin.list(req.query, req.principal);
             return { items: page.items.map(presentCampaign), nextCursor: page.nextCursor };
         });
 
@@ -59,7 +59,7 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
             "/campaigns/:id",
             { schema: { tags, summary: "Campaign and statistics (rates by department)", params: IdParams, response: { 200: CampaignDetailResponse } } },
             async (req) => {
-                const { campaign, stats } = await admin.get(req.params.id);
+                const { campaign, stats } = await admin.get(req.params.id, req.principal);
                 const rate = (n: number) => (stats.sent ? Math.round((n / stats.sent) * 1000) / 10 : 0);
                 return {
                     ...presentCampaign(campaign),
@@ -82,6 +82,7 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
                         firstName: t.firstName ?? null,
                         department: t.department ?? null,
                     })),
+                    req.principal,
                 ),
         );
 
@@ -97,7 +98,7 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => {
-                const page = await admin.listTargets(req.params.id, req.query);
+                const page = await admin.listTargets(req.params.id, req.query, req.principal);
                 return {
                     items: page.items.map(({ token: _token, ...t }) => t),
                     nextCursor: page.nextCursor,
@@ -105,14 +106,14 @@ export function campaignRoutes(c: Container): FastifyPluginAsyncZod {
             },
         );
 
-        app.post("/campaigns/:id/launch", { schema: { tags, summary: "Send the exercise e-mails", params: IdParams, response: { 200: LaunchResponse } } }, async (req) => admin.launch(req.params.id));
+        app.post("/campaigns/:id/launch", { schema: { tags, summary: "Send the exercise e-mails", params: IdParams, response: { 200: LaunchResponse } } }, async (req) => admin.launch(req.params.id, req.principal));
 
         app.post("/campaigns/:id/end", { schema: { tags, summary: "End the campaign", params: IdParams, response: { 200: CampaignResponse } } }, async (req) =>
-            presentCampaign(await admin.end(req.params.id)),
+            presentCampaign(await admin.end(req.params.id, req.principal)),
         );
 
         app.delete("/campaigns/:id", { schema: { tags, summary: "Delete a campaign and its results", params: IdParams } }, async (req, reply) => {
-            await admin.delete(req.params.id);
+            await admin.delete(req.params.id, req.principal);
             return reply.code(204).send();
         });
     };

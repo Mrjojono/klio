@@ -1,3 +1,4 @@
+import type { Scope } from "../../domain/entities/Account";
 import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
 import { BusinessRuleError, NotFoundError } from "../../domain/errors";
 import type { ILinkRepository, IWebhookRepository } from "../../domain/repositories";
@@ -84,11 +85,21 @@ export class RedeliverWebhookUseCase {
         private readonly jobs: IJobQueue,
     ) {}
 
-    async execute(linkRef: string, deliveryId: string): Promise<void> {
-        const link = await resolveLink(this.links, linkRef);
+    async execute(linkRef: string, deliveryId: string, scope: Scope): Promise<void> {
+        const link = await resolveLink(this.links, linkRef, scope);
         const delivery = await this.webhooks.findById(deliveryId);
         if (!delivery || delivery.linkId !== link.id) throw new NotFoundError("Delivery");
         await this.webhooks.resetForRedelivery(delivery.id);
         await this.jobs.enqueue("webhook.deliver", { deliveryId: delivery.id });
+    }
+
+    /** Relance groupée de la file des échecs du workspace (toutes, ou celles de `ids`). */
+    async retryFailed(scope: Scope, ids: string[] | null, limit = 100): Promise<number> {
+        const failed = await this.webhooks.failedIds(scope.workspaceId, ids, limit);
+        for (const id of failed) {
+            await this.webhooks.resetForRedelivery(id);
+            await this.jobs.enqueue("webhook.deliver", { deliveryId: id });
+        }
+        return failed.length;
     }
 }

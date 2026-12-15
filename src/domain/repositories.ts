@@ -1,3 +1,6 @@
+import type { CustomDomain } from "./entities/Domain";
+import type { SecurityPolicy } from "./security/policy";
+import type { ApiKey, Invitation, MemberView, Membership, User, Workspace, WorkspaceRole, WorkspaceWithRole } from "./entities/Account";
 import type { Anchor } from "./entities/Anchor";
 import type { AuditEntry, AuditKind } from "./entities/Audit";
 import type { ClickEvent, NetworkType, NewClickEvent } from "./entities/ClickEvent";
@@ -17,10 +20,14 @@ import type {
 } from "./entities/Security";
 import type { DeliveryStatus, WebhookDelivery } from "./entities/WebhookDelivery";
 
+/** Portée d'une liste : un workspace, plus les données de plateforme pour le super-admin. */
+export type WorkspaceFilter = { workspaceId: string; includePlatform?: boolean };
+
 export type Page<T> = { items: T[]; nextCursor: string | null };
 export type PageQuery = { limit: number; cursor?: string };
 
 export type LinkListQuery = PageQuery & {
+    workspaceId: string;
     status?: LinkStatus;
     tag?: string;
     search?: string;
@@ -135,7 +142,29 @@ export interface IWebhookRepository {
     resetForRedelivery(id: string): Promise<void>;
     list(linkId: string, query: PageQuery & { status?: DeliveryStatus }): Promise<Page<WebhookDelivery>>;
     statsByLink(linkId: string): Promise<WebhookDeliveryStats>;
+    /** Livraisons de tous les liens d'un workspace (file des échecs : status FAILED). */
+    listByWorkspace(
+        workspaceId: string,
+        query: PageQuery & { status?: DeliveryStatus },
+    ): Promise<Page<WebhookDelivery & { linkCode: string }>>;
+    reliability(workspaceId: string, since: Date): Promise<WebhookReliability>;
+    /** Identifiants des livraisons FAILED du workspace (toutes, ou parmi `ids`), au plus `limit`. */
+    failedIds(workspaceId: string, ids: string[] | null, limit: number): Promise<string[]>;
 }
+
+export type WebhookReliability = {
+    since: Date;
+    total: number;
+    delivered: number;
+    failed: number;
+    pending: number;
+    /** Livrées / (livrées + échouées), null sans livraison terminée. */
+    successRate: number | null;
+    /** Tentatives moyennes d'une livraison réussie. */
+    avgAttempts: number | null;
+    lastFailureAt: Date | null;
+    failingLinks: { linkId: string; code: string; failed: number }[];
+};
 
 export type NewConversion = Omit<Conversion, "createdAt">;
 
@@ -166,8 +195,8 @@ export type SecuritySummary = {
 
 export interface ISecurityEventRepository {
     create(event: NewSecurityEvent): Promise<SecurityEvent>;
-    list(query: PageQuery & { action?: SecurityActionType; linkId?: string }): Promise<Page<SecurityEvent>>;
-    summary(since: Date): Promise<SecuritySummary>;
+    list(query: PageQuery & WorkspaceFilter & { action?: SecurityActionType; linkId?: string }): Promise<Page<SecurityEvent>>;
+    summary(since: Date, scope: WorkspaceFilter): Promise<SecuritySummary>;
 }
 
 export type NewAbuseReport = {
@@ -183,7 +212,7 @@ export interface IAbuseReportRepository {
     create(report: NewAbuseReport): Promise<{ report: AbuseReport; created: boolean }>;
     findById(id: string): Promise<AbuseReport | null>;
     countOpen(linkId: string): Promise<number>;
-    list(query: PageQuery & { status?: AbuseStatus; linkId?: string }): Promise<Page<AbuseReport>>;
+    list(query: PageQuery & { status?: AbuseStatus; linkId?: string; workspaceId: string }): Promise<Page<AbuseReport>>;
     /** Clôt tous les signalements ouverts du lien. */
     resolveOpenForLink(linkId: string, status: Exclude<AbuseStatus, "OPEN">, resolution: string, at: Date): Promise<number>;
     resolve(id: string, status: Exclude<AbuseStatus, "OPEN">, resolution: string, at: Date): Promise<void>;
@@ -195,7 +224,7 @@ export type NewCampaignTarget = { email: string; firstName: string | null; depar
 export interface ICampaignRepository {
     create(campaign: NewCampaign): Promise<PhishingCampaign>;
     findById(id: string): Promise<PhishingCampaign | null>;
-    list(query: PageQuery): Promise<Page<PhishingCampaign>>;
+    list(query: PageQuery & { workspaceId: string }): Promise<Page<PhishingCampaign>>;
     delete(id: string): Promise<void>;
     /** Change le statut seulement s'il vaut `from`. */
     transition(id: string, from: CampaignStatus, to: CampaignStatus, at: Date): Promise<boolean>;
@@ -220,7 +249,81 @@ export type NewAuditEntry = Omit<AuditEntry, "anchorId" | "leafIndex" | "leafHas
 export interface IAuditRepository {
     append(entry: NewAuditEntry): Promise<AuditEntry>;
     findById(id: string): Promise<AuditEntry | null>;
-    list(query: PageQuery & { kind?: AuditKind; subjectId?: string }): Promise<Page<AuditEntry>>;
+    /** includePlatform : ajoute les entrées sans workspace (super-admin). */
+    list(query: PageQuery & { kind?: AuditKind; subjectId?: string; workspaceId: string; includePlatform?: boolean }): Promise<Page<AuditEntry>>;
     /** Entrées pas encore ancrées, créées avant `before`, les plus anciennes d'abord. */
     findAnchorable(before: Date, limit: number): Promise<AuditEntry[]>;
+}
+
+// --- Domaines personnalisés (ADR-008) ------------------------------------------------
+
+export type NewCustomDomain = Pick<CustomDomain, "id" | "workspaceId" | "hostname" | "verificationToken" | "rootRedirectUrl">;
+
+export interface ICustomDomainRepository {
+    /** Lève ConflictError("DOMAIN_TAKEN") si le nom est déjà enregistré. */
+    create(domain: NewCustomDomain): Promise<CustomDomain>;
+    findById(id: string): Promise<CustomDomain | null>;
+    findByHostname(hostname: string): Promise<CustomDomain | null>;
+    listByWorkspace(workspaceId: string): Promise<CustomDomain[]>;
+    listVerified(): Promise<Pick<CustomDomain, "hostname" | "workspaceId" | "rootRedirectUrl">[]>;
+    /** Domaines jamais vérifiés depuis `before` (les vérifiés comme les autres). */
+    findDueForCheck(before: Date, limit: number): Promise<CustomDomain[]>;
+    recordCheck(id: string, result: { verifiedAt: Date | null; lastError: string | null; checkedAt: Date }): Promise<CustomDomain>;
+    update(id: string, patch: { rootRedirectUrl?: string | null }): Promise<CustomDomain>;
+    delete(id: string): Promise<void>;
+    countLinks(hostname: string): Promise<number>;
+}
+
+// --- Politiques de sécurité (ADR-007) -------------------------------------------------
+
+export type StoredSecurityPolicy = SecurityPolicy & { updatedAt: Date; updatedByUserId: string | null };
+
+export interface ISecurityPolicyRepository {
+    find(workspaceId: string): Promise<StoredSecurityPolicy | null>;
+    save(workspaceId: string, policy: SecurityPolicy, userId: string | null): Promise<StoredSecurityPolicy>;
+}
+
+// --- Comptes et workspaces (ADR-005) -------------------------------------------------
+
+export type NewUser = Pick<User, "email" | "name" | "passwordHash" | "superAdmin">;
+export type NewApiKey = Omit<ApiKey, "id" | "createdAt" | "lastUsedAt" | "revokedAt">;
+export type NewInvitation = Omit<Invitation, "id" | "createdAt" | "acceptedAt">;
+
+export interface IAccountRepository {
+    countUsers(): Promise<number>;
+    findUserById(id: string): Promise<User | null>;
+    findUserByEmail(email: string): Promise<User | null>;
+    /** Lève ConflictError("EMAIL_TAKEN") si l'e-mail existe déjà. */
+    createUser(user: NewUser): Promise<User>;
+    updatePassword(userId: string, passwordHash: string): Promise<User>;
+    touchLogin(userId: string, at: Date): Promise<void>;
+
+    findWorkspace(idOrSlug: string): Promise<Workspace | null>;
+    /** Crée le workspace et son premier owner dans une transaction. Slug unique dérivé du nom. */
+    createWorkspace(name: string, ownerUserId: string | null): Promise<Workspace>;
+    renameWorkspace(id: string, name: string): Promise<Workspace>;
+    deleteWorkspace(id: string): Promise<void>;
+    listWorkspaces(query: PageQuery): Promise<Page<Workspace>>;
+    workspacesOf(userId: string): Promise<WorkspaceWithRole[]>;
+
+    findMembership(userId: string, workspaceId: string): Promise<Membership | null>;
+    listMembers(workspaceId: string): Promise<MemberView[]>;
+    /** Ajoute ou met à jour le rôle. */
+    upsertMembership(userId: string, workspaceId: string, role: WorkspaceRole): Promise<Membership>;
+    removeMembership(userId: string, workspaceId: string): Promise<void>;
+    countOwners(workspaceId: string): Promise<number>;
+
+    createApiKey(key: NewApiKey): Promise<ApiKey>;
+    findApiKeyByHash(keyHash: string): Promise<ApiKey | null>;
+    listApiKeys(workspaceId: string): Promise<ApiKey[]>;
+    /** Renvoie false si la clé n'existe pas dans ce workspace ou est déjà révoquée. */
+    revokeApiKey(id: string, workspaceId: string, at: Date): Promise<boolean>;
+    touchApiKey(id: string, at: Date): Promise<void>;
+
+    createInvitation(invitation: NewInvitation): Promise<Invitation>;
+    findInvitationByHash(tokenHash: string): Promise<Invitation | null>;
+    listInvitations(workspaceId: string): Promise<Invitation[]>;
+    deleteInvitation(id: string, workspaceId: string): Promise<boolean>;
+    /** Marque acceptée seulement si elle ne l'était pas. */
+    acceptInvitation(id: string, at: Date): Promise<boolean>;
 }

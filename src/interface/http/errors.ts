@@ -7,6 +7,8 @@ import {
     LinkUnavailableError,
     NotFoundError,
     UrlBlockedError,
+    UnauthorizedError,
+    ForbiddenError,
 } from "../../domain/errors";
 
 export function errorBody(code: string, message: string, details?: unknown) {
@@ -15,6 +17,8 @@ export function errorBody(code: string, message: string, details?: unknown) {
 
 function statusOf(err: DomainError): number {
     if (err instanceof NotFoundError) return 404;
+    if (err instanceof UnauthorizedError) return 401;
+    if (err instanceof ForbiddenError) return 403;
     if (err instanceof ConflictError) return 409;
     if (err instanceof UrlBlockedError) return 403;
     if (err instanceof LinkUnavailableError) return err.reason === "blocked" ? 403 : 410;

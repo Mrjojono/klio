@@ -183,13 +183,22 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
                     response: { 200: SecurityEventPageResponse },
                 },
             },
-            async (req) => c.repos.securityEvents.list(req.query),
+            async (req) =>
+                c.repos.securityEvents.list({
+                    ...req.query,
+                    workspaceId: req.principal.workspaceId,
+                    includePlatform: req.principal.superAdmin,
+                }),
         );
 
         app.get(
             "/security/summary",
             { schema: { tags: ["security"], querystring: SummaryQuery, response: { 200: SecuritySummaryResponse } } },
-            async (req) => c.repos.securityEvents.summary(new Date(Date.now() - req.query.days * 86_400_000)),
+            async (req) =>
+                c.repos.securityEvents.summary(new Date(Date.now() - req.query.days * 86_400_000), {
+                    workspaceId: req.principal.workspaceId,
+                    includePlatform: req.principal.superAdmin,
+                }),
         );
 
         app.get("/security/feeds", { schema: { tags: ["security"], summary: "Threat feed status", response: { 200: FeedsResponse } } }, async () => {
@@ -203,7 +212,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             return { feeds };
         });
 
-        app.post("/security/feeds/sync", { schema: { tags: ["security"], summary: "Sync threat feeds now", response: { 202: QueuedResponse } } }, async (_req, reply) => {
+        app.post("/security/feeds/sync", { schema: { tags: ["security"], summary: "Sync threat feeds now", response: { 202: QueuedResponse } }, config: { platform: true } }, async (_req, reply) => {
             await c.jobs.enqueue("feeds.sync", { trigger: "manual" });
             return reply.code(202).send({ queued: true as const });
         });
@@ -230,7 +239,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             },
         );
 
-        app.post("/security/registry/watch", { schema: { tags: ["security"], summary: "Check the contract events now", response: { 202: QueuedResponse, 404: ErrorResponse } } }, async (_req, reply) => {
+        app.post("/security/registry/watch", { schema: { tags: ["security"], summary: "Check the contract events now", response: { 202: QueuedResponse, 404: ErrorResponse } }, config: { platform: true } }, async (_req, reply) => {
             if (!c.useCases.watchRegistry) {
                 return reply.code(404).send({ error: { code: "REGISTRY_NOT_CONFIGURED", message: "No on-chain registry" } });
             }
@@ -242,7 +251,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
             "/links/:ref/scan",
             { schema: { tags: ["security"], summary: "Rescan the destinations of a link", params: LinkParams, response: { 200: ScanLinkResponse } } },
             async (req) => {
-                const result = await c.useCases.scanLink.execute(req.params.ref, "manual");
+                const result = await c.useCases.scanLink.execute(req.params.ref, "manual", req.principal);
                 return {
                     link: presentLink(result.link, base),
                     blocked: result.blocked,
@@ -255,7 +264,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
         app.get(
             "/abuse-reports",
             { schema: { tags: ["security"], summary: "Abuse reports sent by visitors", querystring: AbuseReportsQuery, response: { 200: AbuseReportPageResponse } } },
-            async (req) => c.repos.abuseReports.list(req.query),
+            async (req) => c.repos.abuseReports.list({ ...req.query, workspaceId: req.principal.workspaceId }),
         );
 
         app.post(
@@ -269,7 +278,7 @@ export function securityRoutes(c: Container): FastifyPluginAsyncZod {
                     response: { 200: ResolveAbuseResponse },
                 },
             },
-            async (req) => c.useCases.resolveAbuse.execute(req.params.id, req.body.action, req.body.note),
+            async (req) => c.useCases.resolveAbuse.execute(req.params.id, req.body.action, req.body.note, req.principal),
         );
     };
 }

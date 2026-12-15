@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import type { Scope } from "../../domain/entities/Account";
+import type { SecurityMode } from "../../domain/security/policy";
 import { Link, LinkStatus } from "../../domain/entities/Link";
 import { BusinessRuleError, ConflictError } from "../../domain/errors";
 import type { ILinkRepository } from "../../domain/repositories";
@@ -7,6 +9,7 @@ import type { IPasswordHasher, IWebhookUrlPolicy } from "../../domain/services";
 import { ALIAS_PATTERN, isReservedCode, randomCode } from "../../shared/code";
 import { withUtm, type Utm } from "../../shared/url";
 import type { DestinationGuard } from "./DestinationGuard";
+import { usableDomain, type DomainChecker } from "./domains";
 
 export type CreateLinkInput = {
     targetUrl: string;
@@ -20,6 +23,9 @@ export type CreateLinkInput = {
     routing?: RoutingConfig | null;
     trackConversions?: boolean;
     publicStats?: boolean;
+    securityMode?: SecurityMode | null;
+    /** Domaine personnalisé vérifié du workspace (ADR-008). */
+    domain?: string | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     webhookUrl?: string | null;
@@ -45,9 +51,10 @@ export class CreateLinkUseCase {
         private readonly destinations: DestinationGuard,
         private readonly webhookPolicy: IWebhookUrlPolicy,
         private readonly passwords: IPasswordHasher,
+        private readonly domains: DomainChecker | null = null,
     ) {}
 
-    async execute(input: CreateLinkInput, now = new Date()): Promise<CreateLinkResult> {
+    async execute(input: CreateLinkInput, scope: Scope, now = new Date()): Promise<CreateLinkResult> {
         if (input.alias !== undefined) {
             if (!ALIAS_PATTERN.test(input.alias)) {
                 throw new BusinessRuleError("INVALID_ALIAS", "Alias must match [A-Za-z0-9_-]{3,64}");
@@ -76,6 +83,7 @@ export class CreateLinkUseCase {
 
         const base = {
             id: randomUUID(),
+            workspaceId: scope.workspaceId,
             targetUrl,
             title: input.title ?? null,
             description: input.description ?? null,
@@ -85,6 +93,8 @@ export class CreateLinkUseCase {
             routing,
             trackConversions: input.trackConversions ?? false,
             publicStats: input.publicStats ?? false,
+            securityMode: input.securityMode ?? null,
+            domainHost: await usableDomain(this.domains, input.domain, scope),
             expiresAt: input.expiresAt ?? null,
             maxClicks: input.maxClicks ?? null,
             clickCount: 0,

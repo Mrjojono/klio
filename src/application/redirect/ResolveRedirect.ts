@@ -16,6 +16,8 @@ import type {
 import { hostOf, withParams } from "../../shared/url";
 import type { LinkLifecycle } from "../links/LinkLifecycle";
 import { reasonsOf, type ClickProtection } from "../security/ClickProtection";
+import type { SecurityPolicies } from "../security/SecurityPolicies";
+import type { SecurityPolicy } from "../../domain/security/policy";
 
 export type RedirectInput = {
     code: string;
@@ -28,6 +30,8 @@ export type RedirectInput = {
     password?: string;
     /** Jeton d'acquittement d'un avertissement de sécurité. */
     ack?: string;
+    /** Domaine personnalisé par lequel la requête arrive (ADR-008) ; absent : hôte principal. */
+    viaDomain?: string | null;
     /** Première langue de l'en-tête Accept-Language, déjà validée. */
     language?: string | null;
     /** Pays donné par le CDN devant Klio (CF-IPCountry…), seulement derrière un proxy de confiance. */
@@ -74,11 +78,14 @@ export class ResolveRedirectUseCase {
         private readonly lifecycle: LinkLifecycle,
         private readonly logger: Logger,
         private readonly protection: ClickProtection | null = null,
+        private readonly policies: SecurityPolicies | null = null,
     ) {}
 
     async execute(input: RedirectInput, now = new Date()): Promise<RedirectOutcome> {
         const link = await this.links.findByCode(input.code);
         if (!link) throw new NotFoundError("Link");
+        // Sur un domaine personnalisé, seuls ses liens répondent : jamais ceux d'un autre client.
+        if (input.viaDomain && link.domainHost !== input.viaDomain) throw new NotFoundError("Link");
 
         const reason = link.unavailableReason(now);
         if (reason) await this.unavailable(link, reason);
@@ -114,22 +121,27 @@ export class ResolveRedirectUseCase {
 
         // Vérification de la destination au moment du clic (humains seulement).
         let bypassed: UrlScan | null = null;
-        if (!ua.isBot && this.protection?.enabled) {
-            const scan = await this.protection.assess(destination.url);
+        const policy = ua.isBot || !this.protection ? null : await this.policyFor(link);
+        if (this.protection && policy && policy.mode !== "OFF") {
+            const raw = await this.protection.assess(destination.url, "click", true);
+            const scan = raw && this.policies ? this.policies.adjust(raw, policy) : raw;
             const ctx = {
                 source: "link" as const,
                 linkId: link.id,
+                workspaceId: link.workspaceId,
                 ipHash: this.ipPrivacy.hash(input.ip),
                 userAgent: input.userAgent,
             };
-            if (scan?.verdict === "BLOCK") {
+            if (policy.mode === "MONITOR") {
+                // Journal seulement : le visiteur passe, l'équipe voit ce qui aurait été arrêté.
+                if (scan && scan.verdict !== "ALLOW") await this.protection.record(ctx, destination.url, "MONITORED", scan);
+            } else if (scan?.verdict === "BLOCK") {
                 await this.protection.record(ctx, destination.url, "BLOCKED", scan);
                 await this.lifecycle
                     .block(link, "dangerous_destination", { url: destination.url, score: scan.score, scanId: scan.id }, now)
                     .catch((err) => this.logger.error({ err, linkId: link.id }, "link block failed"));
                 throw new UrlBlockedError(destination.url, scan.score, reasonsOf(scan));
-            }
-            if (scan?.verdict === "WARN") {
+            } else if (scan?.verdict === "WARN") {
                 const scope = `link:${link.code}`;
                 if (!this.protection.verifyAck(scope, input.ack, now)) {
                     await this.protection.record(ctx, destination.url, "WARNED", scan);
@@ -171,6 +183,12 @@ export class ResolveRedirectUseCase {
             false,
         );
         return { kind: "redirect", url, clickId };
+    }
+
+    /** Politique du workspace (surchargée par le lien) ; sans service : réglage global. */
+    private async policyFor(link: Link): Promise<SecurityPolicy> {
+        if (this.policies) return this.policies.forLink(link);
+        return { mode: this.protection?.enabled ? "PROTECT" : "OFF", protectedDomains: [], allowlist: [], blocklist: [] };
     }
 
     private async unavailable(link: Link, reason: UnavailableReason): Promise<never> {

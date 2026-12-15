@@ -8,6 +8,10 @@ import {
     GetClickProofUseCase,
     VerifyProofUseCase,
 } from "./application/anchors/Proofs";
+import { Accounts } from "./application/accounts/Accounts";
+import { Authenticator } from "./application/accounts/Authenticator";
+import { SessionTokens } from "./application/accounts/tokens";
+import { WorkspaceAdmin } from "./application/accounts/WorkspaceAdmin";
 import { AuditLog } from "./application/audit/AuditLog";
 import { RunAnchoringUseCase } from "./application/anchors/RunAnchoring";
 import { CampaignAdmin, CampaignTracker, SendCampaignEmailUseCase } from "./application/campaigns/Campaigns";
@@ -26,6 +30,13 @@ import { ReportAbuseUseCase, ResolveAbuseReportUseCase } from "./application/sec
 import { ClickProtection } from "./application/security/ClickProtection";
 import { SafeLinks } from "./application/security/SafeLinks";
 import { ScanLinkUseCase } from "./application/security/ScanLink";
+import { SecurityPolicies } from "./application/security/SecurityPolicies";
+import { Metrics } from "./infrastructure/observability/metrics";
+import { CustomDomains } from "./application/domains/CustomDomains";
+import { NodeDnsTxtResolver } from "./infrastructure/dns/NodeDnsTxtResolver";
+import { PrismaCustomDomainRepository } from "./infrastructure/persistence/PrismaCustomDomainRepository";
+import type { IDnsTxtResolver } from "./domain/services";
+import { PrismaSecurityPolicyRepository } from "./infrastructure/persistence/PrismaSecurityPolicyRepository";
 import { DeliverSecurityAlertUseCase, SecurityAlerts } from "./application/security/SecurityAlerts";
 import { UrlScanner } from "./application/security/UrlScanner";
 import { GetLinkStatsUseCase } from "./application/stats/GetLinkStats";
@@ -52,6 +63,7 @@ import type {
 } from "./domain/services";
 import { KlioRegistryClient } from "./infrastructure/blockchain/KlioRegistryClient";
 import { IpApiGeoLocator, LocalNetworkGeoLocator, MaxMindGeoLocator, NoopGeoLocator } from "./infrastructure/geo/geolocators";
+import { PrismaAccountRepository } from "./infrastructure/persistence/PrismaAccountRepository";
 import { PrismaAnchorRepository } from "./infrastructure/persistence/PrismaAnchorRepository";
 import { PrismaAuditRepository } from "./infrastructure/persistence/PrismaAuditRepository";
 import { RedisStateStore } from "./infrastructure/persistence/RedisStateStore";
@@ -98,6 +110,7 @@ export type ContainerOverrides = Partial<{
     mailer: IMailer | null;
     webhookPolicy: IWebhookUrlPolicy;
     webhookTransport: IWebhookTransport;
+    dns: IDnsTxtResolver;
 }>;
 
 export function redisConnection(env: Env) {
@@ -191,8 +204,20 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         abuseReports: new PrismaAbuseReportRepository(prisma),
         campaigns: new PrismaCampaignRepository(prisma),
         audit: new PrismaAuditRepository(prisma),
+        accounts: new PrismaAccountRepository(prisma),
+        securityPolicies: new PrismaSecurityPolicyRepository(prisma),
+        domains: new PrismaCustomDomainRepository(prisma),
     };
+    const sessions = new SessionTokens(derivedKey("session"), env.ADMIN_API_KEY);
+    const auth = new Authenticator(repos.accounts, sessions, env.ADMIN_API_KEY);
     const audit = new AuditLog(repos.audit, logger);
+    const metrics = new Metrics();
+    const domains = new CustomDomains(
+        repos.domains,
+        overrides.dns ?? new NodeDnsTxtResolver(),
+        new URL(env.PUBLIC_BASE_URL).hostname.toLowerCase(),
+        logger,
+    );
 
     const publicUrl = new URL(env.PUBLIC_BASE_URL);
     const scanner = new UrlScanner(
@@ -223,6 +248,13 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         { enabled: env.CLICK_PROTECTION, timeoutMs: env.CLICK_SCAN_TIMEOUT_MS },
         logger,
         audit,
+        (action) => metrics.securityDecisions.inc({ action }),
+    );
+    // Mode par défaut d'un workspace sans politique : celui du serveur (ADR-007).
+    const policies = new SecurityPolicies(
+        repos.securityPolicies,
+        { serverDefault: env.CLICK_PROTECTION ? "PROTECT" : "OFF", thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE } },
+        audit,
     );
     const safeLinks = new SafeLinks(derivedKey("safelink"), env.PUBLIC_BASE_URL, protection, [
         ...env.REWRITE_SKIP_DOMAINS,
@@ -235,8 +267,10 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     const campaignTracker = new CampaignTracker(repos.campaigns, userAgents, alerts);
 
     const useCases = {
-        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords),
-        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit),
+        accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
+        workspaces: new WorkspaceAdmin(repos.accounts),
+        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains),
+        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains),
         configureWebhook: new ConfigureWebhookUseCase(repos.links, webhookPolicy),
         resolveRedirect: new ResolveRedirectUseCase(
             repos.links,
@@ -249,6 +283,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
             lifecycle,
             logger,
             protection,
+            policies,
         ),
         processClick: new ProcessClickUseCase(repos.clicks, repos.links, geo, eventBus, emitter, logger),
         getLinkStats: new GetLinkStatsUseCase(repos.links, repos.analytics, repos.webhooks),
@@ -263,6 +298,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
             jobs,
             logger,
             env.LINK_RESCAN_HOURS * 3_600_000,
+            domains,
         ),
         runAnchoring: new RunAnchoringUseCase(
             repos.clicks,
@@ -292,7 +328,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         verificationReport: new BuildVerificationReportUseCase(repos.clicks, repos.links, repos.anchors, registry),
         verifyProof: new VerifyProofUseCase(registry),
 
-        scanLink: new ScanLinkUseCase(repos.links, scanner, lifecycle),
+        scanLink: new ScanLinkUseCase(repos.links, scanner, lifecycle, policies),
         reportAbuse: new ReportAbuseUseCase(
             repos.links,
             repos.abuseReports,
@@ -350,6 +386,11 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         registry,
         emitter,
         repos,
+        auth,
+        sessions,
+        policies,
+        metrics,
+        domains,
         scanner,
         protection,
         safeLinks,

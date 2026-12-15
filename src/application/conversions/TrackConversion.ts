@@ -1,3 +1,4 @@
+import type { Scope } from "../../domain/entities/Account";
 import { randomUUID } from "node:crypto";
 import type { Conversion, ConversionType } from "../../domain/entities/Conversion";
 import { NotFoundError } from "../../domain/errors";
@@ -23,11 +24,12 @@ export class TrackConversionUseCase {
         private readonly webhooks: WebhookEmitter,
     ) {}
 
-    async execute(input: TrackConversionInput): Promise<{ conversion: Conversion; created: boolean }> {
+    async execute(input: TrackConversionInput, scope?: Scope): Promise<{ conversion: Conversion; created: boolean }> {
         const click = await this.clicks.findById(input.clickId);
         if (!click) throw new NotFoundError("Click");
         const link = await this.links.findById(click.linkId);
-        if (!link) throw new NotFoundError("Link");
+        // Un clic d'un autre workspace est introuvable.
+        if (!link || (scope && link.workspaceId !== scope.workspaceId)) throw new NotFoundError("Click");
 
         const result = await this.conversions.create({
             id: randomUUID(),

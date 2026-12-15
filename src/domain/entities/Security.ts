@@ -20,7 +20,8 @@ export type UrlScan = {
     createdAt: Date;
 };
 
-export type SecurityActionType = "ALLOWED" | "WARNED" | "BYPASSED" | "BLOCKED";
+/** MONITORED : verdict défavorable en mode MONITOR, visiteur non arrêté. */
+export type SecurityActionType = "ALLOWED" | "WARNED" | "BYPASSED" | "BLOCKED" | "MONITORED";
 
 export type SecurityEvent = {
     id: string;
@@ -57,6 +58,7 @@ export type CampaignStatus = "DRAFT" | "RUNNING" | "ENDED";
 
 export type PhishingCampaign = {
     id: string;
+    workspaceId: string;
     name: string;
     status: CampaignStatus;
     subject: string;

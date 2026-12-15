@@ -38,3 +38,17 @@ export class UrlBlockedError extends DomainError {
         super("URL_BLOCKED", "Destination blocked for security reasons", { score, reasons });
     }
 }
+
+/** Identifiants absents ou invalides (401). */
+export class UnauthorizedError extends DomainError {
+    constructor(message = "Missing or invalid credentials") {
+        super("UNAUTHORIZED", message);
+    }
+}
+
+/** Authentifié, mais le rôle ne suffit pas (403). */
+export class ForbiddenError extends DomainError {
+    constructor(message = "Your role does not allow this action") {
+        super("FORBIDDEN", message);
+    }
+}

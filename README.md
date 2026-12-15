@@ -74,11 +74,15 @@ curl -X POST http://127.0.0.1:3000/api/links \
   -d '{"targetUrl":"https://example.com","alias":"promo","maxClicks":100,"publicStats":true}'
 ```
 
-Si `ADMIN_API_KEY` est défini, ajoute `-H "Authorization: Bearer $ADMIN_API_KEY"` aux appels `/api`.
+Hors mode ouvert, ajoute `-H "Authorization: Bearer <clé>"` aux appels `/api`. La clé est une clé d'API de workspace (`klio_…`) ou `ADMIN_API_KEY`. Voir « Comptes et workspaces ».
 
 ## API (résumé)
 
 Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complète est sur `/docs`.
+
+- **Version** : `/api/v1/...` est l'adresse stable ; `/api/...` en est l'alias. Chaque réponse porte `klio-api-version`.
+- **Idempotence** : toute écriture accepte `Idempotency-Key: <8 à 128 caractères>`. La même clé avec la même requête rejoue la première réponse pendant 24 h (`idempotent-replayed: true`), sans refaire l'opération. Même clé, autre requête : 422 ; requête encore en cours : 409. Les erreurs 5xx ne sont pas gardées.
+- **Quotas** : en plus de la limite par IP (`RATE_LIMIT_MAX`), chaque workspace a `WORKSPACE_RATE_LIMIT` requêtes `/api` par minute (600 par défaut, 0 : sans quota), avec les en-têtes `x-ratelimit-*` et 429 au-delà. Le super-admin n'est pas compté.
 
 | Méthode | Route | Rôle |
 |---|---|---|
@@ -92,6 +96,10 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 | `PUT` `DELETE` | `/api/links/:ref/webhook` | Configurer / retirer le webhook |
 | `POST` | `/api/links/:ref/webhook/test` | Envoyer un événement de test |
 | `GET` | `/api/links/:ref/webhook/deliveries` | Historique des livraisons (`…/:id/redeliver` pour renvoyer) |
+| `GET` | `/api/webhooks/deliveries?status=FAILED` · `/api/webhooks/reliability?days=` | File des échecs du workspace, taux de succès |
+| `POST` | `/api/webhooks/deliveries/retry-failed` | Relancer les échecs (tous, ou `{ ids }`, 100 au plus) |
+| `GET` `PUT` | `/api/workspace/security-policy` | Politique de protection du workspace (ADMIN pour modifier) |
+| `GET` `POST` `PATCH` `DELETE` | `/api/domains` · `/api/domains/:id/verify` | Domaines personnalisés (ADMIN pour modifier) |
 | `POST` | `/api/track/conversion` | Enregistrer une conversion |
 | `GET` `POST` | `/api/anchors` · `/api/anchors/run` | Lots d'ancrage, déclenchement manuel |
 | `GET` | `/api/clicks/:id/proof` | Preuve d'un clic + vérification on-chain |
@@ -112,9 +120,50 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 | `GET` | `/s/:jeton` | Lien protégé d'e-mail : vérification au clic puis redirection |
 | `GET` `POST` | `/verify/:code` · `/verify/:code/report.json` · `/verify` | Vérification publique |
 
+### Comptes et workspaces
+
+Chaque lien, campagne et entrée du journal appartient à un **workspace**. Les clics, conversions, webhooks et signalements suivent leur lien. Une requête ne voit que son workspace ; le reste répond 404. Décision : `klio-knowledge/decisions/ADR-005`.
+
+| Rôle | Peut |
+|---|---|
+| `VIEWER` | lire |
+| `MEMBER` | créer et modifier liens et campagnes |
+| `ADMIN` | gérer membres, invitations, clés d'API |
+| `OWNER` | tout, y compris les owners et la suppression du workspace |
+
+- **Mode ouvert** : sans `ADMIN_API_KEY` et sans aucun compte, `/api` est ouvert sur le workspace par défaut, comme avant.
+- **Premier compte** : `POST /api/auth/setup { email, name, password, adminKey? }`, possible tant qu'aucun compte n'existe. Il demande `adminKey` quand `ADMIN_API_KEY` est définie. Ce compte est super-admin et owner du workspace `default`, qui contient toutes les données d'avant.
+- **Comptes suivants** : sur invitation (`POST /api/workspace/invitations`, puis `POST /api/auth/invitations/accept`). Avec `ALLOW_SIGNUP=true`, l'inscription est libre (`POST /api/auth/signup`) et chaque inscrit reçoit son propre workspace.
+- **Clés d'API** : `POST /api/workspace/api-keys { name, role }`. La clé (`klio_…`) n'est affichée qu'une fois ; seule son empreinte est stockée. Elle s'utilise en `Authorization: Bearer` et est révocable.
+- **`ADMIN_API_KEY`** : clé du super-admin, pour les scripts et le secours. Elle agit sur le workspace désigné par `x-klio-workspace` (sinon `default`). Les actions de plateforme lui sont réservées, ainsi qu'aux comptes super-admin : synchroniser les flux, lancer un ancrage, surveiller le contrat.
+- **Choix du workspace** : en-tête `x-klio-workspace: <id ou slug>` (ou `?workspace=` en `GET`, pour SSE et téléchargements). Sans lui, c'est le premier workspace du membre.
+
+### Domaines personnalisés
+
+Un workspace peut servir ses liens sur son propre domaine, comme `go.acme.com/promo`. Décision : `klio-knowledge/decisions/ADR-008`.
+
+1. `POST /api/domains { hostname: "go.acme.com", rootRedirectUrl? }`. La réponse donne les deux enregistrements DNS à créer :
+   - `TXT _klio.go.acme.com` = `klio-verify=…`, la preuve de propriété ;
+   - `CNAME go.acme.com` → l'hôte de `PUBLIC_BASE_URL`.
+2. `POST /api/domains/:id/verify` lit le TXT. Les workers revérifient chaque jour : si le TXT disparaît, le domaine cesse d'être servi.
+3. Un lien prend le domaine avec `domain: "go.acme.com"` (à la création ou en `PATCH`, `null` pour revenir). Son `shortUrl` change en conséquence, et `qrUrl` reste sur l'hôte principal.
+
+Comportement par hôte :
+
+- Sur le domaine du client, seuls ses liens répondent (et leur `/qr`). La racine `/` redirige vers `rootRedirectUrl`, sinon 404. L'API, la console, `/verify` et `/s/` y répondent 404.
+- Les liens restent joignables sur l'hôte principal.
+- Les codes restent uniques sur toute la plateforme.
+
+**HTTPS** : Klio ne gère pas les certificats. Avec Caddy, le TLS à la demande interroge Klio avant d'émettre un certificat :
+
+```
+{ on_demand_tls { ask http://127.0.0.1:3000/.well-known/klio/domain-check } }
+https:// { tls { on_demand } reverse_proxy 127.0.0.1:3000 }
+```
+
 ### Console web
 
-La console ([klio-web](../klio-web), SvelteKit) se connecte avec `POST /api/auth/login { apiKey }`. La clé admin est échangée contre un cookie de session signé valable 12 h. Changer `ADMIN_API_KEY` invalide toutes les sessions. Avec ce cookie, toute écriture doit porter l'en-tête `X-Requested-With` (protection anti-CSRF). Les scripts et intégrations continuent d'utiliser `Authorization: Bearer`.
+La console ([klio-web](../klio-web), SvelteKit) se connecte avec `POST /api/auth/login { email, password }`. Elle accepte aussi `{ apiKey }` avec la clé admin. Elle reçoit un cookie de session signé valable 12 h. Changer de mot de passe ferme les autres sessions, et changer `ADMIN_API_KEY` ferme les sessions admin. Avec ce cookie, toute écriture doit porter l'en-tête `X-Requested-With` (protection anti-CSRF). Les scripts et intégrations utilisent `Authorization: Bearer`.
 
 Les réponses principales ont un schéma Zod (`src/interface/http/responses.ts`). Il documente l'OpenAPI dont la console génère ses types, et il retire à l'envoi tout champ non déclaré.
 
@@ -134,6 +183,8 @@ function verify(secret: string, headers: Headers, body: string) {
         s.startsWith("v1,") && timingSafeEqual(Buffer.from(s.slice(3)), Buffer.from(expected)));
 }
 ```
+
+Une livraison est retentée avec un délai croissant. Après le dernier essai, elle passe en `FAILED` : c'est la file des échecs (*dead-letter queue*). `GET /api/webhooks/deliveries?status=FAILED` la liste pour tout le workspace, `GET /api/webhooks/reliability` donne le taux de succès et les liens en échec, et `POST /api/webhooks/deliveries/retry-failed` la relance.
 
 Les webhooks ne peuvent pas viser le réseau privé (localhost, 10.x, 169.254.169.254…), sauf avec `ALLOW_PRIVATE_WEBHOOK_URLS=true` en développement.
 
@@ -245,6 +296,21 @@ Un lien sain à l'envoi peut devenir malveillant deux heures plus tard. Chaque c
 | `WARN` | ≥ 30 | Page d'avertissement ; « Continuer quand même » (jeton signé, 15 min) compte le clic et lève une alerte `threat.bypassed` |
 | `BLOCK` | ≥ `RISK_BLOCK_SCORE` (70), ou preuve directe | Page de blocage (403). Le lien court passe en `BLOCKED`, avec un webhook `link.blocked` et une alerte |
 
+**Politique par workspace** (`klio-knowledge/decisions/ADR-007`) : `PUT /api/workspace/security-policy { mode, protectedDomains, allowlist, blocklist }`.
+
+| Mode | Effet |
+|---|---|
+| `OFF` | Aucune analyse au clic |
+| `MONITOR` | Analyse et journal (action `MONITORED`) ; le visiteur n'est jamais arrêté, le lien jamais bloqué |
+| `PROTECT` | Le comportement ci-dessus |
+| `STRICT` | Tout avertissement devient un blocage, et une analyse incomplète bloque |
+
+- Sans politique enregistrée, un workspace suit le serveur : `PROTECT` si `CLICK_PROTECTION=true`, sinon `OFF`.
+- Un lien peut avoir son propre mode (`securityMode`, `null` pour suivre le workspace).
+- Changer un mode demande le rôle `ADMIN` et laisse une entrée d'audit `policy.changed`.
+- `allowlist` coupe les heuristiques, jamais les flux de menaces. `blocklist` bloque, sous-domaines compris.
+- Les liens protégés `/s/…` suivent le réglage du serveur.
+
 Signaux utilisés pour le score :
 
 | Source | Signaux |
@@ -342,7 +408,25 @@ bun run test:contracts       # contrat (Hardhat)
 bun run typecheck
 ```
 
+## Déploiement (Render + Vercel)
+
+- **Backend sur Render** : `render.yaml` (Render > New > Blueprint > ce dépôt) crée l'API (`klio-api`), PostgreSQL et Redis (Key Value, `noeviction` pour BullMQ), en offre gratuite. L'image vient du `Dockerfile` : elle télécharge les bases DB-IP, puis `scripts/start.sh` applique les migrations et démarre l'API. Avec `RUN_WORKERS=true`, les workers tournent dans le même conteneur, sans seconde copie de la base de géolocalisation : environ 290 Mo sur 512.
+  - **Secrets** : `IP_HASH_SECRET`, `ADMIN_API_KEY` et `METRICS_TOKEN` sont générés par Render dans le groupe `klio-secrets`. Rien à créer à la main, et rien dans GitHub.
+  - **Rien d'obligatoire à saisir** : `PUBLIC_BASE_URL` vaut `https://klio-api.onrender.com` dans le blueprint. À changer si ce nom est pris ou pour ton domaine de liens. Facultatifs : `PROTECTED_DOMAINS`, `URLHAUS_AUTH_KEY`, `SAFE_BROWSING_API_KEY`.
+  - **Premier compte** : ouvrir la console, puis « Set up Klio » avec l'`ADMIN_API_KEY` lue dans le tableau de bord Render.
+  - **Déploiements** : `autoDeployTrigger: checksPass` ne déploie un push sur `main` qu'après une CI GitHub au vert.
+  - **Limites de l'offre gratuite** :
+    - le service s'endort après 15 min sans trafic, et le premier clic qui suit attend son réveil (environ une minute) ;
+    - la base PostgreSQL gratuite expire 30 jours après sa création ;
+    - Render n'autorise qu'une base gratuite par workspace.
+  - **Passer en payant** : base `basic-256mb`, API `starter`, et un service `worker` séparé (`RUN_WORKERS=false`). Les commentaires de `render.yaml` décrivent la marche à suivre.
+- **Console sur Vercel** : voir le README de klio-web (`vercel.json` relaie `/api` vers `klio-api.onrender.com`).
+- **GitHub** : la CI n'a besoin d'aucun secret (base et Redis jetables).
+
 ## En production
+
+- **Métriques Prometheus** : avec `METRICS_TOKEN`, l'API expose `GET /metrics` (`Authorization: Bearer <jeton>`). On y trouve les requêtes par route et statut, les durées, les visites de liens par statut, les décisions de sécurité et la mémoire. Les workers exposent les leurs (livraisons de webhooks) sur `WORKERS_METRICS_PORT`, avec le même jeton.
+- **CI** : `.github/workflows/ci.yml` lance migrations, contrôle schéma/migrations, `typecheck`, tests (avec PostgreSQL et Redis) et tests du contrat.
 
 - Définis `IP_HASH_SECRET`, `ADMIN_API_KEY` et `TRUST_PROXY` (derrière un proxy, sinon toutes les IP seront celles du proxy).
 - **Géolocalisation** : `bun run geo:download` télécharge les bases gratuites DB-IP Lite (ville et ASN) dans `data/geo/`, puis `GEO_PROVIDER=maxmind`, `GEOIP_DB_PATH=data/geo/dbip-city-lite.mmdb`, `GEOIP_ASN_DB_PATH=data/geo/dbip-asn-lite.mmdb`. À relancer chaque mois. Licence CC BY 4.0 : créditer « IP geolocation by DB-IP » (https://db-ip.com). Les bases GeoLite2 de MaxMind (compte gratuit) fonctionnent avec les mêmes variables.

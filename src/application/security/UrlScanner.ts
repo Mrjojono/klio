@@ -171,7 +171,7 @@ export class UrlScanner implements UrlAssessor {
         );
         await this.audit?.record(
             "scan.completed",
-            { type: "scan", id: saved.id },
+            { type: "scan", id: saved.id, workspaceId: null },
             {
                 url: saved.url,
                 finalUrl: saved.finalUrl,

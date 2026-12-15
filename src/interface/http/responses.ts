@@ -3,6 +3,8 @@
  * à la sérialisation tout champ non déclaré (aucune fuite accidentelle).
  */
 import { z } from "zod";
+import { WORKSPACE_ROLES } from "../../domain/entities/Account";
+import { SECURITY_MODES } from "../../domain/security/policy";
 import { LinkStatus } from "../../domain/entities/Link";
 import { DEVICE_TYPES } from "../../domain/routing";
 
@@ -13,16 +15,83 @@ export const DateTime = z.codec(z.iso.datetime(), z.date(), {
 });
 const NullableDate = DateTime.nullable();
 const Verdict = z.enum(["ALLOW", "WARN", "BLOCK"]);
-const SecurityAction = z.enum(["ALLOWED", "WARNED", "BYPASSED", "BLOCKED"]);
+const SecurityAction = z.enum(["ALLOWED", "WARNED", "BYPASSED", "BLOCKED", "MONITORED"]);
 const Page = <T extends z.ZodType>(item: T) => z.object({ items: z.array(item), nextCursor: z.string().nullable() });
 
 export const ErrorResponse = z.object({ error: z.object({ code: z.string(), message: z.string() }).loose() });
 
 // --- Auth ---------------------------------------------------------------------------
 
-export const SessionResponse = z.object({ required: z.boolean(), authenticated: z.boolean() });
-export const LoginResponse = z.object({ authenticated: z.literal(true), expiresAt: NullableDate });
+export const Role = z.enum(WORKSPACE_ROLES);
+
+export const UserResponse = z.object({ id: z.string(), email: z.string(), name: z.string(), superAdmin: z.boolean() });
+
+export const WorkspaceResponse = z.object({
+    id: z.string(),
+    name: z.string(),
+    slug: z.string(),
+    createdAt: DateTime,
+    /** Rôle de l'appelant dans ce workspace. */
+    role: Role,
+});
+export const WorkspacePageResponse = Page(WorkspaceResponse);
+
+export const SessionResponse = z.object({
+    /** false en mode ouvert (ni ADMIN_API_KEY ni compte). */
+    required: z.boolean(),
+    authenticated: z.boolean(),
+    /** Aucun compte : le premier se crée avec /api/auth/setup. */
+    setupRequired: z.boolean(),
+    /** Le premier compte exige ADMIN_API_KEY. */
+    setupNeedsAdminKey: z.boolean(),
+    signupEnabled: z.boolean(),
+    method: z.enum(["user", "admin", "apiKey", "open"]).nullable(),
+    user: UserResponse.nullable(),
+    superAdmin: z.boolean(),
+    workspaces: z.array(WorkspaceResponse),
+});
+export const LoginResponse = z.object({
+    authenticated: z.literal(true),
+    expiresAt: NullableDate,
+    user: UserResponse.nullable(),
+    /** Workspace à ouvrir (inscription, invitation acceptée). */
+    workspaceId: z.string().nullable(),
+});
 export const LogoutResponse = z.object({ authenticated: z.literal(false) });
+
+export const MemberResponse = z.object({
+    userId: z.string(),
+    email: z.string(),
+    name: z.string(),
+    role: Role,
+    createdAt: DateTime,
+});
+export const MemberListResponse = z.object({ items: z.array(MemberResponse) });
+
+export const InvitationResponse = z.object({
+    id: z.string(),
+    email: z.string(),
+    role: Role,
+    createdAt: DateTime,
+    expiresAt: DateTime,
+    /** Seulement à la création : jeton à transmettre à l'invité. */
+    token: z.string().optional(),
+});
+export const InvitationListResponse = z.object({ items: z.array(InvitationResponse) });
+
+export const ApiKeyResponse = z.object({
+    id: z.string(),
+    name: z.string(),
+    prefix: z.string(),
+    role: Role,
+    createdAt: DateTime,
+    lastUsedAt: NullableDate,
+    expiresAt: NullableDate,
+    revokedAt: NullableDate,
+    /** Seulement à la création : la clé complète, jamais réaffichée. */
+    key: z.string().optional(),
+});
+export const ApiKeyListResponse = z.object({ items: z.array(ApiKeyResponse) });
 
 // --- Liens --------------------------------------------------------------------------
 
@@ -44,6 +113,9 @@ export const LinkResponse = z.object({
     id: z.string(),
     code: z.string(),
     shortUrl: z.string(),
+    /** Domaine personnalisé (ADR-008) ; null : hôte principal. */
+    domain: z.string().nullable(),
+    qrUrl: z.string(),
     targetUrl: z.string(),
     title: z.string().nullable(),
     description: z.string().nullable(),
@@ -53,6 +125,8 @@ export const LinkResponse = z.object({
     routing: Routing.nullable(),
     trackConversions: z.boolean(),
     publicStats: z.boolean(),
+    /** null : le lien suit le mode de son workspace. */
+    securityMode: z.enum(SECURITY_MODES).nullable(),
     expiresAt: NullableDate,
     maxClicks: z.number().nullable(),
     clickCount: z.number(),
@@ -290,6 +364,19 @@ export const DeliveryResponse = z.object({
     payload: z.record(z.string(), z.unknown()),
 });
 export const DeliveryPageResponse = Page(DeliveryResponse);
+export const WorkspaceDeliveryPageResponse = Page(DeliveryResponse.extend({ linkCode: z.string() }));
+
+export const WebhookReliabilityResponse = z.object({
+    since: DateTime,
+    total: z.number(),
+    delivered: z.number(),
+    failed: z.number(),
+    pending: z.number(),
+    successRate: z.number().nullable(),
+    avgAttempts: z.number().nullable(),
+    lastFailureAt: NullableDate,
+    failingLinks: z.array(z.object({ linkId: z.string(), code: z.string(), failed: z.number() })),
+});
 
 export const ConversionResponse = z.object({
     id: z.string(),
@@ -447,3 +534,35 @@ export const AuditProofResponse = z.object({
     onChain: z.object({ anchoredAt: NullableDate, verified: z.boolean() }).nullable(),
     anchor: AnchorResponse,
 });
+
+// --- Politique de sécurité (ADR-007) ------------------------------------------------
+
+export const SecurityPolicyResponse = z.object({
+    mode: z.enum(SECURITY_MODES),
+    protectedDomains: z.array(z.string()),
+    allowlist: z.array(z.string()),
+    blocklist: z.array(z.string()),
+    /** Aucune politique enregistrée : le workspace suit le réglage du serveur. */
+    inherited: z.boolean(),
+    serverDefault: z.enum(SECURITY_MODES),
+    updatedAt: NullableDate,
+});
+
+// --- Domaines personnalisés (ADR-008) ------------------------------------------------
+
+export const DomainResponse = z.object({
+    id: z.string(),
+    hostname: z.string(),
+    verified: z.boolean(),
+    verifiedAt: NullableDate,
+    lastCheckedAt: NullableDate,
+    lastError: z.string().nullable(),
+    rootRedirectUrl: z.string().nullable(),
+    createdAt: DateTime,
+    /** Enregistrements à créer chez l'hébergeur DNS. */
+    dns: z.object({
+        txt: z.object({ name: z.string(), value: z.string() }),
+        cname: z.object({ name: z.string(), target: z.string() }),
+    }),
+});
+export const DomainListResponse = z.object({ items: z.array(DomainResponse) });
