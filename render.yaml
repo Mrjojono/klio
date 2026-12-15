@@ -1,15 +1,7 @@
-# Blueprint Render : API, workers, PostgreSQL et Redis (Key Value).
+# Blueprint Render : API (avec les workers) et Redis (Key Value). PostgreSQL est chez Neon.
 # Render > New > Blueprint > ce dépôt. Les secrets marqués generateValue sont créés par Render :
 # lire ADMIN_API_KEY dans le tableau de bord (groupe klio-secrets) pour créer le premier compte.
 # Les valeurs `sync: false` sont facultatives : Render les demande, on peut les laisser vides.
-
-databases:
-  - name: klio-db
-    databaseName: klio
-    user: klio
-    # Gratuit : expire 30 jours après sa création (passer à basic-256mb pour garder les données).
-    plan: free
-    region: frankfurt
 
 services:
   - type: keyvalue
@@ -33,8 +25,10 @@ services:
     # Déploie seulement si la CI GitHub passe.
     autoDeployTrigger: checksPass
     envVars:
+      # Base Neon (projet klio, aws-eu-central-1) : chaîne de connexion directe, sans -pooler,
+      # pour les migrations Prisma. Render n'offre qu'une base gratuite par workspace.
       - key: DATABASE_URL
-        fromDatabase: { name: klio-db, property: connectionString }
+        sync: false
       - key: REDIS_URL
         fromService: { type: keyvalue, name: klio-redis, property: connectionString }
       - key: RUN_WORKERS
