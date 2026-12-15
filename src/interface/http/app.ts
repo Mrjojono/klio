@@ -11,7 +11,7 @@ import {
 } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Container } from "../../container";
-import { API_VERSION, idempotency, rewriteVersionedUrl, workspaceQuota } from "./apiGuards";
+import { API_VERSION, applyClientIpHeader, idempotency, rewriteVersionedUrl, workspaceQuota } from "./apiGuards";
 import { safeEqual } from "../../application/accounts/tokens";
 import { authGuard, redactUrl } from "./auth";
 import { authRoutes } from "./routes/auth.routes";
@@ -46,7 +46,11 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
         trustProxy: c.env.trustProxy,
         bodyLimit: 1_048_576,
         // `/api/v1/...` : adresse versionnée stable, alias de `/api/...`.
-        rewriteUrl: (req) => rewriteVersionedUrl(req.url ?? "/"),
+        // Premier point du traitement, avant les journaux et les hooks : on y fixe aussi l'IP du client.
+        rewriteUrl: (req) => {
+            applyClientIpHeader(req.headers, c.env.CLIENT_IP_HEADER);
+            return rewriteVersionedUrl(req.url ?? "/");
+        },
     }).withTypeProvider<ZodTypeProvider>();
 
     app.setValidatorCompiler(validatorCompiler);

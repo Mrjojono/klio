@@ -69,7 +69,7 @@ export class CreateLinkUseCase {
 
         const targetUrl = withUtm(input.targetUrl, input.utm);
         const routing = input.routing ?? null;
-        const check = await this.destinations.assertAllowed([targetUrl, ...routingUrls(routing)]);
+        const check = await this.destinations.assertAllowed([targetUrl, ...routingUrls(routing)], scope.workspaceId);
 
         let webhookSecret: string | null = null;
         let generatedWebhookSecret: string | null = null;

@@ -47,6 +47,16 @@ const EnvSchema = z.object({
     /** "true", "false", un nombre de proxys, ou une liste d'IP/CIDR séparées par des virgules. */
     TRUST_PROXY: z.string().default("false"),
     /**
+     * En-tête posé par le proxy de bord qui porte l'IP du client, par ex. `cf-connecting-ip`
+     * (Cloudflare devant Render). Il prime sur X-Forwarded-For. À ne régler que si le service
+     * n'est joignable qu'à travers ce proxy : sinon un client pourrait choisir son IP.
+     */
+    CLIENT_IP_HEADER: z
+        .string()
+        .regex(/^[A-Za-z0-9-]+$/, "a single header name, e.g. cf-connecting-ip")
+        .transform((h) => h.toLowerCase())
+        .optional(),
+    /**
      * Clé du super-admin (ADR-005), optionnelle. Sans elle et sans aucun compte,
      * l'API de gestion reste ouverte (mode ouvert, workspace par défaut).
      */

@@ -263,7 +263,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
 
     const emitter = new WebhookEmitter(repos.webhooks, jobs);
     const lifecycle = new LinkLifecycle(repos.links, emitter, alerts, audit);
-    const destinations = new DestinationGuard(scanner, env.PUBLIC_BASE_URL, logger);
+    const destinations = new DestinationGuard(scanner, env.PUBLIC_BASE_URL, logger, async (id) => (await policies.forWorkspace(id)).blocklist);
     const campaignTracker = new CampaignTracker(repos.campaigns, userAgents, alerts);
 
     const useCases = {

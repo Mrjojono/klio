@@ -58,6 +58,10 @@ envVarGroups:
       # Render place un proxy devant le service : faire confiance au dernier saut.
       - key: TRUST_PROXY
         value: "1"
+      # Derrière la chaîne de proxys de Render, X-Forwarded-For se termine par une IP interne :
+      # l'IP du client vient de l'en-tête posé par Cloudflare.
+      - key: CLIENT_IP_HEADER
+        value: cf-connecting-ip
       - key: ALLOW_SIGNUP
         value: "false"
       - key: GEO_PROVIDER

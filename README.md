@@ -432,6 +432,7 @@ bun run typecheck
 - **CI** : `.github/workflows/ci.yml` lance migrations, contrôle schéma/migrations, `typecheck`, tests (avec PostgreSQL et Redis) et tests du contrat.
 
 - Définis `IP_HASH_SECRET`, `ADMIN_API_KEY` et `TRUST_PROXY` (derrière un proxy, sinon toutes les IP seront celles du proxy).
+  - Si le dernier saut de `X-Forwarded-For` est une IP interne (Render), définis aussi `CLIENT_IP_HEADER` avec l'en-tête du proxy de bord, par ex. `cf-connecting-ip`. Sinon, la géolocalisation, les visiteurs uniques et les limites par IP sont faux. Ne le fais que si le service n'est joignable qu'à travers ce proxy.
 - **Géolocalisation** : `bun run geo:download` télécharge les bases gratuites DB-IP Lite (ville et ASN) dans `data/geo/`, puis `GEO_PROVIDER=maxmind`, `GEOIP_DB_PATH=data/geo/dbip-city-lite.mmdb`, `GEOIP_ASN_DB_PATH=data/geo/dbip-asn-lite.mmdb`. À relancer chaque mois. Licence CC BY 4.0 : créditer « IP geolocation by DB-IP » (https://db-ip.com). Les bases GeoLite2 de MaxMind (compte gratuit) fonctionnent avec les mêmes variables.
   - ip-api.com (`GEO_PROVIDER=ipapi`) est limité à 45 requêtes/min, interdit en usage commercial, reçoit les IP de tes visiteurs et ne tourne que dans les workers. La base locale permet aussi le routage par pays dès la redirection.
   - Derrière Cloudflare, CloudFront ou Vercel avec `TRUST_PROXY` actif, le pays donné par le CDN (`CF-IPCountry`…) sert de secours.

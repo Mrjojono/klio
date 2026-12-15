@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Redis } from "ioredis";
 
@@ -10,6 +11,21 @@ export const API_VERSION = "1";
 
 export function rewriteVersionedUrl(url: string): string {
     return url.replace(/^\/api\/v1(?=\/|\?|$)/, "/api");
+}
+
+// --- IP du client ---------------------------------------------------------------------
+
+/**
+ * Derrière un proxy de bord qui pose l'IP du client dans son propre en-tête (Cloudflare :
+ * `cf-connecting-ip`), cette IP remplace X-Forwarded-For. Avec `TRUST_PROXY=1`, `req.ip`
+ * devient alors l'IP réelle partout : journaux, limites de débit, géolocalisation, hachage.
+ * Sans en-tête valide, la requête n'est pas modifiée.
+ */
+export function applyClientIpHeader(headers: Record<string, string | string[] | undefined>, header: string | undefined): void {
+    if (!header) return;
+    const raw = headers[header];
+    const value = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+    if (value && isIP(value)) headers["x-forwarded-for"] = value;
 }
 
 // --- Quota par workspace ---------------------------------------------------------------
