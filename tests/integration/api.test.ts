@@ -442,6 +442,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         // Ni empreinte d'IP ni contact du signaleur dans la console.
         expect(item).not.toHaveProperty("ipHash");
         expect(item).not.toHaveProperty("contact");
+        expect(item.linkCode).toBe("overview1");
 
         expect((await app.inject({ method: "GET", url: "/api/security/registry", headers: auth })).json() as unknown).toEqual({ configured: false });
         expect((await app.inject({ method: "GET", url: "/api/security/feeds", headers: auth })).statusCode).toBe(200);
