@@ -1,5 +1,9 @@
 # Klio
 
+**En ligne** : console [klio-web.vercel.app](https://klio-web.vercel.app) · API [klio-api.onrender.com](https://klio-api.onrender.com/health) · documentation de l'API [klio-api.onrender.com/docs](https://klio-api.onrender.com/docs) · console : [Mrjojono/klio-web](https://github.com/Mrjojono/klio-web)
+
+> Offre gratuite : l'API s'endort après 15 min sans trafic, la première requête qui suit prend environ une minute.
+
 Liens courts avec **traçage complet des clics** : chaque clic est enregistré (date, pays, ville, navigateur, OS, appareil, provenance, robot ou humain), visible en direct, exportable, et **vérifiable** grâce à des preuves Merkle ancrées sur une blockchain.
 
 ## Fonctionnalités
