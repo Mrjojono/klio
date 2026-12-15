@@ -410,16 +410,15 @@ bun run typecheck
 
 ## Déploiement (Render + Vercel)
 
-- **Backend sur Render** : `render.yaml` (Render > New > Blueprint > ce dépôt) crée l'API (`klio-api`), PostgreSQL et Redis (Key Value, `noeviction` pour BullMQ), en offre gratuite. L'image vient du `Dockerfile` : elle télécharge les bases DB-IP, puis `scripts/start.sh` applique les migrations et démarre l'API. Avec `RUN_WORKERS=true`, les workers tournent dans le même conteneur, sans seconde copie de la base de géolocalisation : environ 290 Mo sur 512.
+- **Backend sur Render** : `render.yaml` (Render > New > Blueprint > ce dépôt) crée l'API (`klio-api`) et Redis (Key Value, `noeviction` pour BullMQ), en offre gratuite. PostgreSQL est chez Neon (projet `klio`, Frankfurt) : `DATABASE_URL` est demandée à la création, avec la chaîne directe (sans `-pooler`). L'image vient du `Dockerfile` : elle télécharge les bases DB-IP, puis `scripts/start.sh` applique les migrations et démarre l'API. Avec `RUN_WORKERS=true`, les workers tournent dans le même conteneur, sans seconde copie de la base de géolocalisation : environ 290 Mo sur 512.
   - **Secrets** : `IP_HASH_SECRET`, `ADMIN_API_KEY` et `METRICS_TOKEN` sont générés par Render dans le groupe `klio-secrets`. Rien à créer à la main, et rien dans GitHub.
   - **Rien d'obligatoire à saisir** : `PUBLIC_BASE_URL` vaut `https://klio-api.onrender.com` dans le blueprint. À changer si ce nom est pris ou pour ton domaine de liens. Facultatifs : `PROTECTED_DOMAINS`, `URLHAUS_AUTH_KEY`, `SAFE_BROWSING_API_KEY`.
   - **Premier compte** : ouvrir la console, puis « Set up Klio » avec l'`ADMIN_API_KEY` lue dans le tableau de bord Render.
   - **Déploiements** : `autoDeployTrigger: checksPass` ne déploie un push sur `main` qu'après une CI GitHub au vert.
   - **Limites de l'offre gratuite** :
     - le service s'endort après 15 min sans trafic, et le premier clic qui suit attend son réveil (environ une minute) ;
-    - la base PostgreSQL gratuite expire 30 jours après sa création ;
-    - Render n'autorise qu'une base gratuite par workspace.
-  - **Passer en payant** : base `basic-256mb`, API `starter`, et un service `worker` séparé (`RUN_WORKERS=false`). Les commentaires de `render.yaml` décrivent la marche à suivre.
+    - Neon gratuit : 0,5 Go, et la base se met en veille après 5 min d'inactivité (réveil en moins d'une seconde).
+  - **Passer en payant** : API `starter`, et un service `worker` séparé (`RUN_WORKERS=false`). Les commentaires de `render.yaml` décrivent la marche à suivre.
 - **Console sur Vercel** : voir le README de klio-web (`vercel.json` relaie `/api` vers `klio-api.onrender.com`).
 - **GitHub** : la CI n'a besoin d'aucun secret (base et Redis jetables).
 
