@@ -46,6 +46,7 @@ export function makeLink(overrides: Partial<LinkProps> = {}): Link {
         trackConversions: false,
         publicStats: false,
         securityMode: null,
+        domainHost: null,
         expiresAt: null,
         maxClicks: null,
         clickCount: 0,

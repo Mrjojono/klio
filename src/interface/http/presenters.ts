@@ -3,11 +3,20 @@ import type { Conversion } from "../../domain/entities/Conversion";
 import type { Link } from "../../domain/entities/Link";
 import type { WebhookDelivery } from "../../domain/entities/WebhookDelivery";
 
+/** URL courte : domaine personnalisé du lien (même schéma que l'hôte principal), sinon l'hôte principal. */
+export function shortUrlOf(link: Pick<Link, "code" | "domainHost">, baseUrl: string): string {
+    const base = baseUrl.replace(/\/$/, "");
+    return link.domainHost ? `${new URL(base).protocol}//${link.domainHost}/${link.code}` : `${base}/${link.code}`;
+}
+
 export function presentLink(link: Link, baseUrl: string, extra: { webhookSecret?: string | null } = {}) {
     return {
         id: link.id,
         code: link.code,
-        shortUrl: `${baseUrl.replace(/\/$/, "")}/${link.code}`,
+        shortUrl: shortUrlOf(link, baseUrl),
+        domain: link.domainHost,
+        /** Toujours sur l'hôte principal : le QR encode l'URL courte, domaine compris. */
+        qrUrl: `${baseUrl.replace(/\/$/, "")}/${link.code}/qr`,
         targetUrl: link.targetUrl,
         title: link.title,
         description: link.description,

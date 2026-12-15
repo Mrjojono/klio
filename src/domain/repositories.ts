@@ -1,3 +1,4 @@
+import type { CustomDomain } from "./entities/Domain";
 import type { SecurityPolicy } from "./security/policy";
 import type { ApiKey, Invitation, MemberView, Membership, User, Workspace, WorkspaceRole, WorkspaceWithRole } from "./entities/Account";
 import type { Anchor } from "./entities/Anchor";
@@ -252,6 +253,25 @@ export interface IAuditRepository {
     list(query: PageQuery & { kind?: AuditKind; subjectId?: string; workspaceId: string; includePlatform?: boolean }): Promise<Page<AuditEntry>>;
     /** Entrées pas encore ancrées, créées avant `before`, les plus anciennes d'abord. */
     findAnchorable(before: Date, limit: number): Promise<AuditEntry[]>;
+}
+
+// --- Domaines personnalisés (ADR-008) ------------------------------------------------
+
+export type NewCustomDomain = Pick<CustomDomain, "id" | "workspaceId" | "hostname" | "verificationToken" | "rootRedirectUrl">;
+
+export interface ICustomDomainRepository {
+    /** Lève ConflictError("DOMAIN_TAKEN") si le nom est déjà enregistré. */
+    create(domain: NewCustomDomain): Promise<CustomDomain>;
+    findById(id: string): Promise<CustomDomain | null>;
+    findByHostname(hostname: string): Promise<CustomDomain | null>;
+    listByWorkspace(workspaceId: string): Promise<CustomDomain[]>;
+    listVerified(): Promise<Pick<CustomDomain, "hostname" | "workspaceId" | "rootRedirectUrl">[]>;
+    /** Domaines jamais vérifiés depuis `before` (les vérifiés comme les autres). */
+    findDueForCheck(before: Date, limit: number): Promise<CustomDomain[]>;
+    recordCheck(id: string, result: { verifiedAt: Date | null; lastError: string | null; checkedAt: Date }): Promise<CustomDomain>;
+    update(id: string, patch: { rootRedirectUrl?: string | null }): Promise<CustomDomain>;
+    delete(id: string): Promise<void>;
+    countLinks(hostname: string): Promise<number>;
 }
 
 // --- Politiques de sécurité (ADR-007) -------------------------------------------------

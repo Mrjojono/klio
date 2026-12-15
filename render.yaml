@@ -1,0 +1,88 @@
+# Blueprint Render : API, workers, PostgreSQL et Redis (Key Value).
+# Render > New > Blueprint > ce dépôt. Les secrets marqués generateValue sont créés par Render :
+# lire ADMIN_API_KEY dans le tableau de bord (groupe klio-secrets) pour créer le premier compte.
+# Les valeurs `sync: false` sont facultatives : Render les demande, on peut les laisser vides.
+
+databases:
+  - name: klio-db
+    databaseName: klio
+    user: klio
+    plan: basic-256mb
+
+services:
+  - type: keyvalue
+    name: klio-redis
+    plan: starter
+    # BullMQ exige qu'aucune clé ne soit évincée.
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+  - type: web
+    name: klio-api
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    healthCheckPath: /health
+    # Déploie seulement si la CI GitHub passe.
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: klio-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: klio-redis, property: connectionString }
+      - fromGroup: klio-secrets
+      - fromGroup: klio-config
+
+  - type: worker
+    name: klio-workers
+    runtime: docker
+    plan: starter
+    region: frankfurt
+    dockerCommand: bun run src/workers.ts
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase: { name: klio-db, property: connectionString }
+      - key: REDIS_URL
+        fromService: { type: keyvalue, name: klio-redis, property: connectionString }
+      - fromGroup: klio-secrets
+      - fromGroup: klio-config
+
+envVarGroups:
+  # Secrets générés par Render, partagés par l'API et les workers (même hachage des IP).
+  - name: klio-secrets
+    envVars:
+      - key: IP_HASH_SECRET
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      - key: METRICS_TOKEN
+        generateValue: true
+
+  - name: klio-config
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # URL publique des liens courts : celle du service web. À changer si le nom
+      # klio-api est déjà pris sur Render, ou pour ton propre domaine de liens.
+      - key: PUBLIC_BASE_URL
+        value: https://klio-api.onrender.com
+      # Render place un proxy devant le service : faire confiance au dernier saut.
+      - key: TRUST_PROXY
+        value: "1"
+      - key: ALLOW_SIGNUP
+        value: "false"
+      - key: GEO_PROVIDER
+        value: maxmind
+      - key: GEOIP_DB_PATH
+        value: data/geo/dbip-city-lite.mmdb
+      - key: GEOIP_ASN_DB_PATH
+        value: data/geo/dbip-asn-lite.mmdb
+      # Facultatif : domaines de l'organisation à protéger de l'imitation (séparés par des virgules).
+      - key: PROTECTED_DOMAINS
+        sync: false
+      # Facultatifs : sources de menaces supplémentaires.
+      - key: URLHAUS_AUTH_KEY
+        sync: false
+      - key: SAFE_BROWSING_API_KEY
+        sync: false

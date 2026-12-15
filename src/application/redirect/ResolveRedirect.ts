@@ -30,6 +30,8 @@ export type RedirectInput = {
     password?: string;
     /** Jeton d'acquittement d'un avertissement de sécurité. */
     ack?: string;
+    /** Domaine personnalisé par lequel la requête arrive (ADR-008) ; absent : hôte principal. */
+    viaDomain?: string | null;
     /** Première langue de l'en-tête Accept-Language, déjà validée. */
     language?: string | null;
     /** Pays donné par le CDN devant Klio (CF-IPCountry…), seulement derrière un proxy de confiance. */
@@ -82,6 +84,8 @@ export class ResolveRedirectUseCase {
     async execute(input: RedirectInput, now = new Date()): Promise<RedirectOutcome> {
         const link = await this.links.findByCode(input.code);
         if (!link) throw new NotFoundError("Link");
+        // Sur un domaine personnalisé, seuls ses liens répondent : jamais ceux d'un autre client.
+        if (input.viaDomain && link.domainHost !== input.viaDomain) throw new NotFoundError("Link");
 
         const reason = link.unavailableReason(now);
         if (reason) await this.unavailable(link, reason);

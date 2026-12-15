@@ -113,6 +113,9 @@ export const LinkResponse = z.object({
     id: z.string(),
     code: z.string(),
     shortUrl: z.string(),
+    /** Domaine personnalisé (ADR-008) ; null : hôte principal. */
+    domain: z.string().nullable(),
+    qrUrl: z.string(),
     targetUrl: z.string(),
     title: z.string().nullable(),
     description: z.string().nullable(),
@@ -544,3 +547,22 @@ export const SecurityPolicyResponse = z.object({
     serverDefault: z.enum(SECURITY_MODES),
     updatedAt: NullableDate,
 });
+
+// --- Domaines personnalisés (ADR-008) ------------------------------------------------
+
+export const DomainResponse = z.object({
+    id: z.string(),
+    hostname: z.string(),
+    verified: z.boolean(),
+    verifiedAt: NullableDate,
+    lastCheckedAt: NullableDate,
+    lastError: z.string().nullable(),
+    rootRedirectUrl: z.string().nullable(),
+    createdAt: DateTime,
+    /** Enregistrements à créer chez l'hébergeur DNS. */
+    dns: z.object({
+        txt: z.object({ name: z.string(), value: z.string() }),
+        cname: z.object({ name: z.string(), target: z.string() }),
+    }),
+});
+export const DomainListResponse = z.object({ items: z.array(DomainResponse) });

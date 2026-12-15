@@ -5,6 +5,7 @@ import type { LinkLifecycle } from "../links/LinkLifecycle";
 const BATCH = 500;
 const STALE_CLICK_MS = 2 * 60_000;
 const RESCAN_BATCH = 50;
+const DOMAIN_RECHECK_MS = 24 * 3_600_000;
 
 /**
  * Tâche périodique : expire les liens arrivés à échéance (webhook `link.expired`)
@@ -18,9 +19,10 @@ export class RunMaintenanceUseCase {
         private readonly jobs: IJobQueue,
         private readonly logger: Logger,
         private readonly rescanIntervalMs: number | null = null,
+        private readonly domains: { recheckDue(now: Date, intervalMs: number): Promise<number> } | null = null,
     ) {}
 
-    async execute(now = new Date()): Promise<{ expired: number; requeued: number; rescans: number }> {
+    async execute(now = new Date()): Promise<{ expired: number; requeued: number; rescans: number; domains: number }> {
         const expiredLinks = await this.links.findExpiredActive(now, BATCH);
         for (const link of expiredLinks) {
             await this.lifecycle.expire(link).catch((err) =>
@@ -43,6 +45,12 @@ export class RunMaintenanceUseCase {
             rescans = due.length;
         }
 
-        return { expired: expiredLinks.length, requeued: stale.length, rescans };
+        // Domaines personnalisés revérifiés chaque jour (ADR-008) : un TXT retiré coupe le domaine.
+        const domains = await (this.domains?.recheckDue(now, DOMAIN_RECHECK_MS) ?? Promise.resolve(0)).catch((err) => {
+            this.logger.error({ err }, "domain recheck failed");
+            return 0;
+        });
+
+        return { expired: expiredLinks.length, requeued: stale.length, rescans, domains };
     }
 }

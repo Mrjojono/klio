@@ -1,5 +1,6 @@
 import type { Scope } from "../../domain/entities/Account";
 import type { SecurityMode } from "../../domain/security/policy";
+import { usableDomain, type DomainChecker } from "./domains";
 import { Link, LinkStatus, type LinkPatch } from "../../domain/entities/Link";
 import { BusinessRuleError } from "../../domain/errors";
 import type { ILinkRepository } from "../../domain/repositories";
@@ -21,6 +22,8 @@ export type UpdateLinkInput = {
     trackConversions?: boolean;
     publicStats?: boolean;
     securityMode?: SecurityMode | null;
+    /** Domaine personnalisé ; null : retour à l'hôte principal. */
+    domain?: string | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     status?: LinkStatus;
@@ -32,6 +35,7 @@ export class UpdateLinkUseCase {
         private readonly destinations: DestinationGuard,
         private readonly passwords: IPasswordHasher,
         private readonly audit: AuditLog | null = null,
+        private readonly domains: DomainChecker | null = null,
     ) {}
 
     async execute(ref: string, input: UpdateLinkInput, scope?: Scope, now = new Date()): Promise<Link> {
@@ -57,6 +61,10 @@ export class UpdateLinkUseCase {
             maxClicks: input.maxClicks,
             status: input.status ?? this.autoReactivation(existing, input),
         };
+        if (input.domain !== undefined) {
+            // `with` ignore les undefined : null (hôte principal) passe par la valeur explicite.
+            patch.domainHost = await usableDomain(this.domains, input.domain, { workspaceId: existing.workspaceId });
+        }
         if (input.password !== undefined) {
             patch.passwordHash = input.password === null ? null : await this.passwords.hash(input.password);
         }

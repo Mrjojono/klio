@@ -9,6 +9,7 @@ import type { IPasswordHasher, IWebhookUrlPolicy } from "../../domain/services";
 import { ALIAS_PATTERN, isReservedCode, randomCode } from "../../shared/code";
 import { withUtm, type Utm } from "../../shared/url";
 import type { DestinationGuard } from "./DestinationGuard";
+import { usableDomain, type DomainChecker } from "./domains";
 
 export type CreateLinkInput = {
     targetUrl: string;
@@ -23,6 +24,8 @@ export type CreateLinkInput = {
     trackConversions?: boolean;
     publicStats?: boolean;
     securityMode?: SecurityMode | null;
+    /** Domaine personnalisé vérifié du workspace (ADR-008). */
+    domain?: string | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     webhookUrl?: string | null;
@@ -48,6 +51,7 @@ export class CreateLinkUseCase {
         private readonly destinations: DestinationGuard,
         private readonly webhookPolicy: IWebhookUrlPolicy,
         private readonly passwords: IPasswordHasher,
+        private readonly domains: DomainChecker | null = null,
     ) {}
 
     async execute(input: CreateLinkInput, scope: Scope, now = new Date()): Promise<CreateLinkResult> {
@@ -90,6 +94,7 @@ export class CreateLinkUseCase {
             trackConversions: input.trackConversions ?? false,
             publicStats: input.publicStats ?? false,
             securityMode: input.securityMode ?? null,
+            domainHost: await usableDomain(this.domains, input.domain, scope),
             expiresAt: input.expiresAt ?? null,
             maxClicks: input.maxClicks ?? null,
             clickCount: 0,

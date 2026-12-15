@@ -26,6 +26,8 @@ export type LinkProps = {
     publicStats: boolean;
     /** Surcharge du mode de sécurité du workspace ; null : celui du workspace (ADR-007). */
     securityMode: SecurityMode | null;
+    /** Domaine personnalisé vérifié (ADR-008) ; null : hôte principal de Klio. */
+    domainHost: string | null;
     expiresAt: Date | null;
     maxClicks: number | null;
     clickCount: number;
@@ -59,6 +61,7 @@ export class Link {
     readonly trackConversions: boolean;
     readonly publicStats: boolean;
     readonly securityMode: SecurityMode | null;
+    readonly domainHost: string | null;
     readonly expiresAt: Date | null;
     readonly maxClicks: number | null;
     readonly clickCount: number;
@@ -86,6 +89,7 @@ export class Link {
         this.trackConversions = props.trackConversions;
         this.publicStats = props.publicStats;
         this.securityMode = props.securityMode;
+        this.domainHost = props.domainHost;
         this.expiresAt = props.expiresAt;
         this.maxClicks = props.maxClicks;
         this.clickCount = props.clickCount;

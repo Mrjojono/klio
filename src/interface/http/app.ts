@@ -9,6 +9,7 @@ import {
     validatorCompiler,
     type ZodTypeProvider,
 } from "fastify-type-provider-zod";
+import { z } from "zod";
 import type { Container } from "../../container";
 import { API_VERSION, idempotency, rewriteVersionedUrl, workspaceQuota } from "./apiGuards";
 import { safeEqual } from "../../application/accounts/tokens";
@@ -23,6 +24,10 @@ import { securityRoutes } from "./routes/security.routes";
 import { trackingRoutes } from "./routes/tracking.routes";
 import { webhookRoutes } from "./routes/webhooks.routes";
 import { workspaceRoutes } from "./routes/workspaces.routes";
+import { domainRoutes } from "./routes/domains.routes";
+
+/** Chemins servis sur un domaine personnalisé : lien, QR, mot de passe, robots. */
+const CUSTOM_DOMAIN_PATHS = /^\/(?:[A-Za-z0-9_-]{3,64}(?:\/qr)?|robots\.txt|favicon\.ico|\.well-known\/klio\/domain-check)$/;
 
 export async function buildApp(c: Container, options: { rateLimit?: boolean } = {}) {
     const app = Fastify({
@@ -59,6 +64,28 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
         c.metrics.httpDuration.observe({ route }, reply.elapsedTime / 1000);
         if (route === "/:code") c.metrics.redirects.inc({ status });
     });
+    // Domaines personnalisés (ADR-008) : seuls les liens courts y répondent.
+    app.addHook("onRequest", async (req, reply) => {
+        const via = await c.domains.match(req.hostname);
+        if (!via) return;
+        const path = req.url.split("?")[0]!;
+        if (path === "/" && (req.method === "GET" || req.method === "HEAD")) {
+            if (via.rootRedirectUrl) return reply.redirect(via.rootRedirectUrl, 302);
+            return reply.code(404).send({ error: "NOT_FOUND", message: "Nothing here" });
+        }
+        if (!CUSTOM_DOMAIN_PATHS.test(path)) return reply.code(404).send({ error: "NOT_FOUND", message: "Not found" });
+    });
+
+    // Proxy à TLS à la demande (Caddy `on_demand_tls ask`) : certificat seulement pour un domaine vérifié.
+    app.get(
+        "/.well-known/klio/domain-check",
+        { schema: { hide: true, querystring: z.object({ domain: z.string().max(253) }) } },
+        async (req, reply) => {
+            const ok = (await c.domains.match(req.query.domain)) !== null;
+            return reply.code(ok ? 200 : 404).send({ verified: ok });
+        },
+    );
+
     if (c.env.METRICS_TOKEN) {
         const token = c.env.METRICS_TOKEN;
         app.get("/metrics", { schema: { hide: true } }, async (req, reply) => {
@@ -110,6 +137,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
             api.addHook("preHandler", idem.preHandler);
             api.addHook("onSend", idem.onSend);
             await api.register(workspaceRoutes(c));
+            await api.register(domainRoutes(c));
             await api.register(linkRoutes(c));
             await api.register(trackingRoutes(c));
             await api.register(webhookRoutes(c));

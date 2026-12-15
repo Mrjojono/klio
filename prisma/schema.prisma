@@ -38,6 +38,28 @@ model Workspace {
   campaigns      PhishingCampaign[]
   auditEntries   AuditEntry[]
   securityPolicy SecurityPolicy?
+  domains        Domain[]
+}
+
+/// Domaine personnalisé d'un workspace (ADR-008). Sert les liens une fois vérifié par DNS.
+model Domain {
+  id                String    @id @default(uuid())
+  workspaceId       String
+  /// En minuscules, sans point final. Unique sur toute la plateforme.
+  hostname          String    @unique
+  /// Valeur attendue dans le TXT `_klio.<hostname>` : `klio-verify=<jeton>`.
+  verificationToken String
+  verifiedAt        DateTime?
+  lastCheckedAt     DateTime?
+  lastError         String?
+  /// Redirection de la racine `/` du domaine ; null : 404.
+  rootRedirectUrl   String?
+  createdAt         DateTime  @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  links     Link[]
+
+  @@index([workspaceId])
 }
 
 /// Niveau de protection des destinations (ADR-007).
@@ -148,6 +170,8 @@ model Link {
   blockedAt        DateTime?
   /// Surcharge du mode de sécurité du workspace pour ce lien (null : celui du workspace).
   securityMode     SecurityMode?
+  /// Domaine personnalisé du lien (ADR-008) ; null : hôte principal de Klio.
+  domainHost       String?
   /// Dernière analyse de la destination (revérification périodique).
   lastScanAt       DateTime?
   riskScore        Int?
@@ -155,6 +179,7 @@ model Link {
   updatedAt        DateTime   @default(now()) @updatedAt
 
   workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  domain         Domain?           @relation(fields: [domainHost], references: [hostname], onDelete: NoAction)
   clicks         ClickEvent[]
   webhooks       WebhookDelivery[]
   conversions    Conversion[]
@@ -165,6 +190,7 @@ model Link {
   @@index([status, expiresAt])
   @@index([createdAt])
   @@index([status, lastScanAt])
+  @@index([domainHost])
 }
 
 model ClickEvent {

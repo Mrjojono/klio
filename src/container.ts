@@ -32,6 +32,10 @@ import { SafeLinks } from "./application/security/SafeLinks";
 import { ScanLinkUseCase } from "./application/security/ScanLink";
 import { SecurityPolicies } from "./application/security/SecurityPolicies";
 import { Metrics } from "./infrastructure/observability/metrics";
+import { CustomDomains } from "./application/domains/CustomDomains";
+import { NodeDnsTxtResolver } from "./infrastructure/dns/NodeDnsTxtResolver";
+import { PrismaCustomDomainRepository } from "./infrastructure/persistence/PrismaCustomDomainRepository";
+import type { IDnsTxtResolver } from "./domain/services";
 import { PrismaSecurityPolicyRepository } from "./infrastructure/persistence/PrismaSecurityPolicyRepository";
 import { DeliverSecurityAlertUseCase, SecurityAlerts } from "./application/security/SecurityAlerts";
 import { UrlScanner } from "./application/security/UrlScanner";
@@ -106,6 +110,7 @@ export type ContainerOverrides = Partial<{
     mailer: IMailer | null;
     webhookPolicy: IWebhookUrlPolicy;
     webhookTransport: IWebhookTransport;
+    dns: IDnsTxtResolver;
 }>;
 
 export function redisConnection(env: Env) {
@@ -201,11 +206,18 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         audit: new PrismaAuditRepository(prisma),
         accounts: new PrismaAccountRepository(prisma),
         securityPolicies: new PrismaSecurityPolicyRepository(prisma),
+        domains: new PrismaCustomDomainRepository(prisma),
     };
     const sessions = new SessionTokens(derivedKey("session"), env.ADMIN_API_KEY);
     const auth = new Authenticator(repos.accounts, sessions, env.ADMIN_API_KEY);
     const audit = new AuditLog(repos.audit, logger);
     const metrics = new Metrics();
+    const domains = new CustomDomains(
+        repos.domains,
+        overrides.dns ?? new NodeDnsTxtResolver(),
+        new URL(env.PUBLIC_BASE_URL).hostname.toLowerCase(),
+        logger,
+    );
 
     const publicUrl = new URL(env.PUBLIC_BASE_URL);
     const scanner = new UrlScanner(
@@ -257,8 +269,8 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     const useCases = {
         accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
         workspaces: new WorkspaceAdmin(repos.accounts),
-        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords),
-        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit),
+        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains),
+        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains),
         configureWebhook: new ConfigureWebhookUseCase(repos.links, webhookPolicy),
         resolveRedirect: new ResolveRedirectUseCase(
             repos.links,
@@ -286,6 +298,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
             jobs,
             logger,
             env.LINK_RESCAN_HOURS * 3_600_000,
+            domains,
         ),
         runAnchoring: new RunAnchoringUseCase(
             repos.clicks,
@@ -377,6 +390,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         sessions,
         policies,
         metrics,
+        domains,
         scanner,
         protection,
         safeLinks,

@@ -99,6 +99,7 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 | `GET` | `/api/webhooks/deliveries?status=FAILED` · `/api/webhooks/reliability?days=` | File des échecs du workspace, taux de succès |
 | `POST` | `/api/webhooks/deliveries/retry-failed` | Relancer les échecs (tous, ou `{ ids }`, 100 au plus) |
 | `GET` `PUT` | `/api/workspace/security-policy` | Politique de protection du workspace (ADMIN pour modifier) |
+| `GET` `POST` `PATCH` `DELETE` | `/api/domains` · `/api/domains/:id/verify` | Domaines personnalisés (ADMIN pour modifier) |
 | `POST` | `/api/track/conversion` | Enregistrer une conversion |
 | `GET` `POST` | `/api/anchors` · `/api/anchors/run` | Lots d'ancrage, déclenchement manuel |
 | `GET` | `/api/clicks/:id/proof` | Preuve d'un clic + vérification on-chain |
@@ -136,6 +137,29 @@ Chaque lien, campagne et entrée du journal appartient à un **workspace**. Les 
 - **Clés d'API** : `POST /api/workspace/api-keys { name, role }`. La clé (`klio_…`) n'est affichée qu'une fois ; seule son empreinte est stockée. Elle s'utilise en `Authorization: Bearer` et est révocable.
 - **`ADMIN_API_KEY`** : clé du super-admin, pour les scripts et le secours. Elle agit sur le workspace désigné par `x-klio-workspace` (sinon `default`). Les actions de plateforme lui sont réservées, ainsi qu'aux comptes super-admin : synchroniser les flux, lancer un ancrage, surveiller le contrat.
 - **Choix du workspace** : en-tête `x-klio-workspace: <id ou slug>` (ou `?workspace=` en `GET`, pour SSE et téléchargements). Sans lui, c'est le premier workspace du membre.
+
+### Domaines personnalisés
+
+Un workspace peut servir ses liens sur son propre domaine, comme `go.acme.com/promo`. Décision : `klio-knowledge/decisions/ADR-008`.
+
+1. `POST /api/domains { hostname: "go.acme.com", rootRedirectUrl? }`. La réponse donne les deux enregistrements DNS à créer :
+   - `TXT _klio.go.acme.com` = `klio-verify=…`, la preuve de propriété ;
+   - `CNAME go.acme.com` → l'hôte de `PUBLIC_BASE_URL`.
+2. `POST /api/domains/:id/verify` lit le TXT. Les workers revérifient chaque jour : si le TXT disparaît, le domaine cesse d'être servi.
+3. Un lien prend le domaine avec `domain: "go.acme.com"` (à la création ou en `PATCH`, `null` pour revenir). Son `shortUrl` change en conséquence, et `qrUrl` reste sur l'hôte principal.
+
+Comportement par hôte :
+
+- Sur le domaine du client, seuls ses liens répondent (et leur `/qr`). La racine `/` redirige vers `rootRedirectUrl`, sinon 404. L'API, la console, `/verify` et `/s/` y répondent 404.
+- Les liens restent joignables sur l'hôte principal.
+- Les codes restent uniques sur toute la plateforme.
+
+**HTTPS** : Klio ne gère pas les certificats. Avec Caddy, le TLS à la demande interroge Klio avant d'émettre un certificat :
+
+```
+{ on_demand_tls { ask http://127.0.0.1:3000/.well-known/klio/domain-check } }
+https:// { tls { on_demand } reverse_proxy 127.0.0.1:3000 }
+```
 
 ### Console web
 
@@ -383,6 +407,17 @@ TEST_DATABASE_URL=postgresql://klio:klio@127.0.0.1:5432/klio_test bun test   # b
 bun run test:contracts       # contrat (Hardhat)
 bun run typecheck
 ```
+
+## Déploiement (Render + Vercel)
+
+- **Backend sur Render** : `render.yaml` (Render > New > Blueprint > ce dépôt) crée l'API (`klio-api`), les workers (`klio-workers`), PostgreSQL et Redis (Key Value, `noeviction` pour BullMQ). L'image vient du `Dockerfile` : elle télécharge les bases DB-IP, et l'API applique les migrations avant de démarrer.
+  - **Secrets** : `IP_HASH_SECRET`, `ADMIN_API_KEY` et `METRICS_TOKEN` sont générés par Render dans le groupe `klio-secrets`. Rien à créer à la main, et rien dans GitHub.
+  - **Rien d'obligatoire à saisir** : `PUBLIC_BASE_URL` vaut `https://klio-api.onrender.com` dans le blueprint. À changer si ce nom est pris ou pour ton domaine de liens. Facultatifs : `PROTECTED_DOMAINS`, `URLHAUS_AUTH_KEY`, `SAFE_BROWSING_API_KEY`.
+  - **Premier compte** : ouvrir la console, puis « Set up Klio » avec l'`ADMIN_API_KEY` lue dans le tableau de bord Render.
+  - **Déploiements** : `autoDeployTrigger: checksPass` ne déploie un push sur `main` qu'après une CI GitHub au vert.
+  - **Coût** : les workers (service *worker*) n'existent pas en offre gratuite. Sans eux, pas d'ancrage, de webhooks, d'enrichissement des clics ni de synchronisation des flux.
+- **Console sur Vercel** : voir le README de klio-web (`vercel.json` relaie `/api` vers `klio-api.onrender.com`).
+- **GitHub** : la CI n'a besoin d'aucun secret (base et Redis jetables).
 
 ## En production
 

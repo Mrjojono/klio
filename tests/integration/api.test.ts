@@ -32,6 +32,8 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
     const jobs = new RecordingJobs();
     const sent: MailMessage[] = [];
     const auth = { authorization: `Bearer ${ADMIN_KEY}` };
+    /** DNS factice : TXT par nom. */
+    const txt = new Map<string, string[]>();
 
     beforeAll(async () => {
         process.env.DATABASE_URL = TEST_DB;
@@ -67,6 +69,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
             domainAge: null,
             screenshotter: null,
             mailer: { send: async (m) => void sent.push(m) },
+            dns: { resolveTxt: async (name) => txt.get(name) ?? [] },
         });
         app = await buildApp(c, { rateLimit: false });
     });
@@ -74,8 +77,9 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
     beforeEach(async () => {
         jobs.jobs.length = 0;
         sent.length = 0;
+        txt.clear();
         await c.prisma.$executeRawUnsafe(
-            'TRUNCATE "Conversion", "WebhookDelivery", "ClickEvent", "Anchor", "Link", "UrlScan", "SecurityEvent", "AbuseReport", "PhishingCampaign", "AuditEntry", "Membership", "ApiKey", "Invitation", "User", "SecurityPolicy" CASCADE',
+            'TRUNCATE "Conversion", "WebhookDelivery", "ClickEvent", "Anchor", "Link", "UrlScan", "SecurityEvent", "AbuseReport", "PhishingCampaign", "AuditEntry", "Membership", "ApiKey", "Invitation", "User", "SecurityPolicy", "Domain" CASCADE',
         );
         await c.prisma.workspace.deleteMany({ where: { id: { not: DEFAULT_WORKSPACE_ID } } });
     });
@@ -181,6 +185,50 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(retry.json<{ queued: number }>()).toEqual({ queued: 1 });
         expect(jobs.jobs.filter((j) => j.name === "webhook.deliver")).toHaveLength(1);
         expect((await app.inject({ method: "GET", url: "/api/webhooks/deliveries?status=FAILED", headers: auth })).json().items).toHaveLength(0);
+    });
+
+    it("domaines personnalisés : vérification DNS, liens, isolation des hôtes", async () => {
+        const json = (r: { json(): unknown }) => r.json() as Record<string, any>;
+        const added = await app.inject({ method: "POST", url: "/api/domains", headers: auth, payload: { hostname: "Go.Acme-Corp.com", rootRedirectUrl: "https://acme-corp.com/" } });
+        expect(added.statusCode).toBe(201);
+        const domain = json(added);
+        expect(domain).toMatchObject({ hostname: "go.acme-corp.com", verified: false, dns: { txt: { name: "_klio.go.acme-corp.com" }, cname: { target: "klio.test" } } });
+
+        // Non vérifié : refusé sur un lien, pas de certificat.
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: auth, payload: { targetUrl: "https://acme-corp.com/promo", domain: "go.acme-corp.com" } })).statusCode).toBe(422);
+        expect((await app.inject({ method: "GET", url: "/.well-known/klio/domain-check?domain=go.acme-corp.com" })).statusCode).toBe(404);
+
+        txt.set("_klio.go.acme-corp.com", [domain.dns.txt.value]);
+        expect(json(await app.inject({ method: "POST", url: `/api/domains/${domain.id}/verify`, headers: auth }))).toMatchObject({ verified: true });
+        expect((await app.inject({ method: "GET", url: "/.well-known/klio/domain-check?domain=go.acme-corp.com" })).statusCode).toBe(200);
+
+        const branded = await create({ targetUrl: "https://acme-corp.com/promo", alias: "promo", domain: "go.acme-corp.com" });
+        expect(branded).toMatchObject({ domain: "go.acme-corp.com", shortUrl: "https://go.acme-corp.com/promo", qrUrl: "https://klio.test/promo/qr" });
+        await create({ targetUrl: "https://example.com/", alias: "plain1" });
+
+        const onDomain = (url: string) => app.inject({ method: "GET", url, headers: { host: "go.acme-corp.com", "user-agent": DESKTOP } });
+        expect((await onDomain("/promo")).statusCode).toBe(302);
+        expect((await onDomain("/promo")).headers.location).toBe("https://acme-corp.com/promo");
+        // Un lien sans ce domaine, l'API, la console : rien sur le domaine du client.
+        expect((await onDomain("/plain1")).statusCode).toBe(404);
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: { host: "go.acme-corp.com", ...auth } })).statusCode).toBe(404);
+        expect((await onDomain("/verify/promo")).statusCode).toBe(404);
+        expect((await onDomain("/")).headers.location).toBe("https://acme-corp.com/");
+        expect((await onDomain("/promo/qr")).statusCode).toBe(200);
+        // Secours : le lien reste joignable sur l'hôte principal.
+        expect((await click("promo")).statusCode).toBe(302);
+
+        // Un autre workspace ne peut pas s'en servir ; supprimer un domaine utilisé : 409.
+        const ws = json(await app.inject({ method: "POST", url: "/api/workspaces", headers: auth, payload: { name: "Other" } }));
+        const other = { ...auth, "x-klio-workspace": ws.id };
+        expect((await app.inject({ method: "POST", url: "/api/links", headers: other, payload: { targetUrl: "https://x.example/", domain: "go.acme-corp.com" } })).statusCode).toBe(422);
+        expect(json(await app.inject({ method: "GET", url: "/api/domains", headers: other })).items).toEqual([]);
+        expect((await app.inject({ method: "DELETE", url: `/api/domains/${domain.id}`, headers: auth })).statusCode).toBe(409);
+
+        // Retour à l'hôte principal, puis suppression.
+        const moved = await app.inject({ method: "PATCH", url: "/api/links/promo", headers: auth, payload: { domain: null } });
+        expect(json(moved)).toMatchObject({ domain: null, shortUrl: "https://klio.test/promo" });
+        expect((await app.inject({ method: "DELETE", url: `/api/domains/${domain.id}`, headers: auth })).statusCode).toBe(204);
     });
 
     it("trace, enrichit, compte et exporte les clics", async () => {
