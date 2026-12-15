@@ -172,7 +172,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         : env.threatFeeds.map((f) => new TextFeedSource(f.name, f.url, redis, logger));
     const threatSources: IThreatSource[] = overrides.threatSources ?? [
         ...feeds,
-        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis)] : []),
+        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis, detectionRules.scores.urlhaus_known)] : []),
         ...(env.SAFE_BROWSING_API_KEY ? [new SafeBrowsingSource(env.SAFE_BROWSING_API_KEY)] : []),
     ];
     const httpResolver = new HttpRedirectResolver(env.ALLOW_PRIVATE_WEBHOOK_URLS);

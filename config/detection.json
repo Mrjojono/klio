@@ -326,7 +326,8 @@
     "nested_shortener": 15,
     "redirect_to_internal": 40,
     "very_new_domain": 45,
-    "new_domain": 25
+    "new_domain": 25,
+    "urlhaus_known": 30
   },
   "limits": {
     "$comment": "Seuils des heuristiques.",

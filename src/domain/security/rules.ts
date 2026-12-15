@@ -27,6 +27,7 @@ export const HEURISTIC_CODES = [
     "redirect_to_internal",
     "very_new_domain",
     "new_domain",
+    "urlhaus_known",
 ] as const;
 
 export type HeuristicCode = (typeof HEURISTIC_CODES)[number];
