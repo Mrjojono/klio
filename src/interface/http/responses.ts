@@ -549,6 +549,33 @@ export const SecurityPolicyResponse = z.object({
     updatedAt: NullableDate,
 });
 
+// --- Règles de détection (ADR-010) ---------------------------------------------------
+
+const BrandsResponse = z.record(z.string(), z.array(z.string()));
+export const DetectionRulesResponse = z.object({
+    /** Règles communes à toute la plateforme (modifiables par un administrateur de la plateforme). */
+    platform: z.object({
+        brands: BrandsResponse,
+        phishingWords: z.array(z.string()),
+        riskySuffixes: z.array(z.string()),
+        confusables: z.record(z.string(), z.string()),
+        shorteners: z.array(z.string()),
+        networks: z.object({ hosting: z.array(z.string()), mobile: z.array(z.string()) }),
+        scores: z.record(z.string(), z.number()),
+        limits: z.record(z.string(), z.number()),
+        updatedAt: NullableDate,
+    }),
+    /** Ajouts du workspace : ils s'ajoutent aux règles communes sans les modifier. */
+    workspace: z.object({
+        brands: BrandsResponse,
+        phishingWords: z.array(z.string()),
+        riskySuffixes: z.array(z.string()),
+        scores: z.record(z.string(), z.number()),
+        updatedAt: NullableDate,
+    }),
+    canEditPlatform: z.boolean(),
+});
+
 // --- Domaines personnalisés (ADR-008) ------------------------------------------------
 
 export const DomainResponse = z.object({

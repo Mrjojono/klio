@@ -7,10 +7,19 @@ import { applyPolicy, normalizeDomains, type SecurityMode, type SecurityPolicy }
 import type { RiskThresholds } from "../../domain/security/risk";
 import { roleAtLeast } from "../../domain/entities/Account";
 import type { AuditLog } from "../audit/AuditLog";
-import type { DetectionRules } from "../../domain/security/rules";
+import { hasWorkspaceDetection, mergeDetection, type DetectionRules, type WorkspaceDetection } from "../../domain/security/rules";
 
 const CACHE_TTL_MS = 30_000;
 const MAX_DOMAINS = 500;
+
+/** Règles de détection en vigueur (ADR-010) : communes, et ajouts de chaque workspace. */
+export type DetectionSource = {
+    current(): DetectionRules;
+    forWorkspace(workspaceId: string): Promise<WorkspaceDetection>;
+};
+
+/** Politique effective : mode et listes, avec les règles de détection du workspace. */
+export type EffectivePolicy = SecurityPolicy & { rules: DetectionRules; customRules: boolean };
 
 export type PolicyView = SecurityPolicy & {
     /** Aucune politique enregistrée : le workspace suit le réglage du serveur. */
@@ -28,7 +37,7 @@ export class SecurityPolicies {
 
     constructor(
         private readonly repo: ISecurityPolicyRepository,
-        private readonly options: { serverDefault: SecurityMode; thresholds: RiskThresholds; rules: DetectionRules },
+        private readonly options: { serverDefault: SecurityMode; thresholds: RiskThresholds; detection: DetectionSource },
         private readonly audit: AuditLog | null = null,
     ) {}
 
@@ -47,14 +56,27 @@ export class SecurityPolicies {
     }
 
     /** Politique effective d'un lien : celle du workspace, avec le mode du lien s'il en a un. */
-    async forLink(link: Pick<Link, "workspaceId" | "securityMode">): Promise<SecurityPolicy> {
-        const { mode, protectedDomains, allowlist, blocklist } = await this.forWorkspace(link.workspaceId);
-        return { mode: link.securityMode ?? mode, protectedDomains, allowlist, blocklist };
+    async forLink(link: Pick<Link, "workspaceId" | "securityMode">): Promise<EffectivePolicy> {
+        return this.effective(link.workspaceId, link.securityMode ?? undefined);
+    }
+
+    /** Politique effective d'un workspace ; `mode` remplace le sien (surcharge d'un lien). */
+    async effective(workspaceId: string, mode?: SecurityMode): Promise<EffectivePolicy> {
+        const view = await this.forWorkspace(workspaceId);
+        const ws = await this.options.detection.forWorkspace(workspaceId);
+        return {
+            mode: mode ?? view.mode,
+            protectedDomains: view.protectedDomains,
+            allowlist: view.allowlist,
+            blocklist: view.blocklist,
+            rules: mergeDetection(this.options.detection.current(), ws),
+            customRules: hasWorkspaceDetection(ws),
+        };
     }
 
     /** Verdict de l'analyse partagée, revu avec les listes et le mode du workspace. */
-    adjust(scan: UrlScan, policy: SecurityPolicy): UrlScan {
-        const outcome = applyPolicy(scan, policy, this.options.thresholds, this.options.rules);
+    adjust(scan: UrlScan, policy: EffectivePolicy): UrlScan {
+        const outcome = applyPolicy(scan, policy, this.options.thresholds, policy.rules, { recheckBrands: policy.customRules });
         return { ...scan, verdict: outcome.verdict, score: outcome.score, signals: outcome.signals };
     }
 

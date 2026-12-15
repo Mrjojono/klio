@@ -21,7 +21,8 @@ import { ConfigureWebhookUseCase } from "./application/links/ConfigureWebhook";
 import { CreateLinkUseCase } from "./application/links/CreateLink";
 import { DestinationGuard } from "./application/links/DestinationGuard";
 import type { DetectionRules } from "./domain/security/rules";
-import { loadDetectionRules } from "./infrastructure/config/detectionRules";
+import { DetectionRulesService } from "./application/security/DetectionRulesService";
+import { PrismaDetectionRulesRepository } from "./infrastructure/persistence/PrismaDetectionRulesRepository";
 import { LinkLifecycle } from "./application/links/LinkLifecycle";
 import { UpdateLinkUseCase } from "./application/links/UpdateLink";
 import { CheckMailUseCase } from "./application/mail/CheckMail";
@@ -102,7 +103,6 @@ export type ContainerOverrides = Partial<{
     jobs: IJobQueue;
     eventBus: IEventBus;
     geo: IGeoLocator;
-    detectionRules: DetectionRules;
     registry: IAnchorRegistry | null;
     registryMonitor: IRegistryMonitor | null;
     state: IStateStore;
@@ -123,11 +123,11 @@ export function redisConnection(env: Env) {
         : new Redis({ host: env.REDIS_HOST, port: env.REDIS_PORT, ...options });
 }
 
-async function createGeoLocator(env: Env, rules: DetectionRules): Promise<IGeoLocator> {
+async function createGeoLocator(env: Env, networks: () => DetectionRules["networks"]): Promise<IGeoLocator> {
     if (env.GEO_PROVIDER === "none") return new NoopGeoLocator();
     const geo =
         env.GEO_PROVIDER === "maxmind"
-            ? await MaxMindGeoLocator.open(env.GEOIP_DB_PATH!, env.GEOIP_ASN_DB_PATH, rules.networks)
+            ? await MaxMindGeoLocator.open(env.GEOIP_DB_PATH!, env.GEOIP_ASN_DB_PATH, networks)
             : new IpApiGeoLocator();
     // En local, les clics viennent de 127.0.0.1 : on géolocalise l'adresse publique de la machine.
     return env.NODE_ENV === "development" ? new LocalNetworkGeoLocator(geo) : geo;
@@ -135,8 +135,6 @@ async function createGeoLocator(env: Env, rules: DetectionRules): Promise<IGeoLo
 
 export async function createContainer(env: Env, overrides: ContainerOverrides = {}) {
     const logger = overrides.logger ?? pino({ level: env.LOG_LEVEL });
-    // Données de détection hors du code (ADR-009) : un fichier invalide arrête le démarrage.
-    const detectionRules = overrides.detectionRules ?? loadDetectionRules(env.DETECTION_RULES_FILE);
     const prisma = new PrismaClient();
     const redis = redisConnection(env);
     const redisSubscriber = redisConnection(env);
@@ -144,7 +142,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     const bullmq = overrides.jobs ? null : new BullMQJobQueue(redis);
     const jobs: IJobQueue = overrides.jobs ?? bullmq!;
     const eventBus = overrides.eventBus ?? new RedisEventBus(redis, redisSubscriber, logger);
-    const geo = overrides.geo ?? (await createGeoLocator(env, detectionRules));
+    const geo = overrides.geo ?? (await createGeoLocator(env, () => detection.current().networks));
     const registry =
         overrides.registry !== undefined
             ? overrides.registry
@@ -172,7 +170,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         : env.threatFeeds.map((f) => new TextFeedSource(f.name, f.url, redis, logger));
     const threatSources: IThreatSource[] = overrides.threatSources ?? [
         ...feeds,
-        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis, detectionRules.scores.urlhaus_known)] : []),
+        ...(env.URLHAUS_AUTH_KEY ? [new UrlhausSource(env.URLHAUS_AUTH_KEY, redis, () => detection.current().scores.urlhaus_known)] : []),
         ...(env.SAFE_BROWSING_API_KEY ? [new SafeBrowsingSource(env.SAFE_BROWSING_API_KEY)] : []),
     ];
     const httpResolver = new HttpRedirectResolver(env.ALLOW_PRIVATE_WEBHOOK_URLS);
@@ -211,11 +209,15 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         audit: new PrismaAuditRepository(prisma),
         accounts: new PrismaAccountRepository(prisma),
         securityPolicies: new PrismaSecurityPolicyRepository(prisma),
+        detectionRules: new PrismaDetectionRulesRepository(prisma),
         domains: new PrismaCustomDomainRepository(prisma),
     };
     const sessions = new SessionTokens(derivedKey("session"), env.ADMIN_API_KEY);
     const auth = new Authenticator(repos.accounts, sessions, env.ADMIN_API_KEY);
     const audit = new AuditLog(repos.audit, logger);
+    // Règles de détection en base (ADR-010) : absentes ou invalides, le démarrage s'arrête.
+    const detection = new DetectionRulesService(repos.detectionRules, audit, logger);
+    await detection.load();
     const metrics = new Metrics();
     const domains = new CustomDomains(
         repos.domains,
@@ -234,7 +236,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         {
             ownHost: publicUrl.hostname.toLowerCase(),
             protectedDomains: env.PROTECTED_DOMAINS,
-            rules: detectionRules,
+            rules: () => detection.current(),
             allowlist: env.SCAN_ALLOWLIST,
             blocklist: env.SCAN_BLOCKLIST,
             thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE },
@@ -259,7 +261,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     // Mode par défaut d'un workspace sans politique : celui du serveur (ADR-007).
     const policies = new SecurityPolicies(
         repos.securityPolicies,
-        { serverDefault: env.CLICK_PROTECTION ? "PROTECT" : "OFF", thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE }, rules: detectionRules },
+        { serverDefault: env.CLICK_PROTECTION ? "PROTECT" : "OFF", thresholds: { warn: env.RISK_WARN_SCORE, block: env.RISK_BLOCK_SCORE }, detection },
         audit,
     );
     const safeLinks = new SafeLinks(derivedKey("safelink"), env.PUBLIC_BASE_URL, protection, [
@@ -269,7 +271,11 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
 
     const emitter = new WebhookEmitter(repos.webhooks, jobs);
     const lifecycle = new LinkLifecycle(repos.links, emitter, alerts, audit);
-    const destinations = new DestinationGuard(scanner, env.PUBLIC_BASE_URL, logger, async (id) => (await policies.forWorkspace(id)).blocklist);
+    const destinations = new DestinationGuard(scanner, env.PUBLIC_BASE_URL, logger, async (id) => {
+        // À la création, le mode n'entre pas en jeu (PROTECT) : seuls les listes et les règles du workspace.
+        const policy = await policies.effective(id, "PROTECT");
+        return { blocklist: policy.blocklist, review: (scan) => policies.adjust(scan, policy) };
+    });
     const campaignTracker = new CampaignTracker(repos.campaigns, userAgents, alerts);
 
     const useCases = {
@@ -395,6 +401,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         auth,
         sessions,
         policies,
+        detection,
         metrics,
         domains,
         scanner,

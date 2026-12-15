@@ -4,6 +4,7 @@ import { ConversionType } from "../../domain/entities/Conversion";
 import { LinkStatus } from "../../domain/entities/Link";
 import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
 import { DEVICE_TYPES } from "../../domain/routing";
+import { AUDIT_KINDS } from "../../domain/entities/Audit";
 
 export const HttpUrl = z.url({ protocol: /^https?$/ }).max(2048);
 const IsoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
@@ -233,19 +234,6 @@ export const CampaignTargetsBody = z.object({
 });
 
 export const AuditQuery = PageQuery.extend({
-    kind: z
-        .enum([
-            "scan.completed",
-            "security.decision",
-            "link.blocked",
-            "link.unblocked",
-            "abuse.reported",
-            "abuse.resolved",
-            "campaign.launched",
-            "campaign.ended",
-            "registry.alert",
-            "policy.changed",
-        ])
-        .optional(),
+    kind: z.enum(AUDIT_KINDS).optional(),
     subjectId: z.string().max(200).optional().describe("id of the link, scan, report…"),
 });

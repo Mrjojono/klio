@@ -15,7 +15,7 @@ export class UrlhausSource implements IThreatSource {
         private readonly authKey: string,
         private readonly redis: Redis,
         /** Poids d'une URL connue d'URLhaus mais hors ligne (règles de détection, `urlhaus_known`). */
-        private readonly knownScore: number,
+        private readonly knownScore: () => number,
         private readonly fetchImpl: typeof fetch = fetch,
     ) {}
 
@@ -28,7 +28,7 @@ export class UrlhausSource implements IThreatSource {
             if (a.url_status === "online") {
                 matches.push({ source: this.name, code: "urlhaus_online", critical: true, score: 100, detail: `URLhaus : ${threat} (${url})` });
             } else {
-                matches.push({ source: this.name, code: "urlhaus_known", critical: false, score: this.knownScore, detail: `URLhaus : ancien ${threat}` });
+                matches.push({ source: this.name, code: "urlhaus_known", critical: false, score: this.knownScore(), detail: `URLhaus : ancien ${threat}` });
             }
         }
         return matches;

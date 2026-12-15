@@ -125,7 +125,7 @@ const listedSource = (listed: string[]): IThreatSource => ({
 const baseConfig: ScanConfig = {
     ownHost: "klio.test",
     protectedDomains: ["entreprise.fr"],
-    rules,
+    rules: () => rules,
     allowlist: [],
     blocklist: [],
     thresholds: { warn: 30, block: 70 },

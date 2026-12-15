@@ -18,6 +18,7 @@ import type { LinkLifecycle } from "../links/LinkLifecycle";
 import { reasonsOf, type ClickProtection } from "../security/ClickProtection";
 import type { SecurityPolicies } from "../security/SecurityPolicies";
 import type { SecurityPolicy } from "../../domain/security/policy";
+import type { EffectivePolicy } from "../security/SecurityPolicies";
 
 export type RedirectInput = {
     code: string;
@@ -65,6 +66,9 @@ function utm(value: string | undefined): string | null {
     const v = value?.trim();
     return v ? v.slice(0, 200) : null;
 }
+
+/** Politique avec règles de détection : fournie par le service des politiques. */
+const isEffective = (p: SecurityPolicy | EffectivePolicy): p is EffectivePolicy => "rules" in p;
 
 export class ResolveRedirectUseCase {
     constructor(
@@ -124,7 +128,7 @@ export class ResolveRedirectUseCase {
         const policy = ua.isBot || !this.protection ? null : await this.policyFor(link);
         if (this.protection && policy && policy.mode !== "OFF") {
             const raw = await this.protection.assess(destination.url, "click", true);
-            const scan = raw && this.policies ? this.policies.adjust(raw, policy) : raw;
+            const scan = raw && this.policies && isEffective(policy) ? this.policies.adjust(raw, policy) : raw;
             const ctx = {
                 source: "link" as const,
                 linkId: link.id,
@@ -186,7 +190,7 @@ export class ResolveRedirectUseCase {
     }
 
     /** Politique du workspace (surchargée par le lien) ; sans service : réglage global. */
-    private async policyFor(link: Link): Promise<SecurityPolicy> {
+    private async policyFor(link: Link): Promise<SecurityPolicy | EffectivePolicy> {
         if (this.policies) return this.policies.forLink(link);
         return { mode: this.protection?.enabled ? "PROTECT" : "OFF", protectedDomains: [], allowlist: [], blocklist: [] };
     }

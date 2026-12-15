@@ -88,8 +88,6 @@ const EnvSchema = z.object({
     SCAN_ALLOWLIST: csv.default([]),
     /** Domaines toujours bloqués. */
     SCAN_BLOCKLIST: csv.default([]),
-    /** Données de détection (marques, mots, extensions, poids…) : fichier JSON, voir config/detection.json. */
-    DETECTION_RULES_FILE: z.string().default("config/detection.json"),
     RISK_WARN_SCORE: z.coerce.number().int().min(1).max(100).default(30),
     RISK_BLOCK_SCORE: z.coerce.number().int().min(1).max(100).default(70),
     /** Analyse de la destination au moment du clic. */

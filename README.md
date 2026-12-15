@@ -412,11 +412,15 @@ bun run test:contracts       # contrat (Hardhat)
 bun run typecheck
 ```
 
-## Données de détection
+## Règles de détection
 
-Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, mémoire du projet). Ils sont dans `config/detection.json`, validé au démarrage par un schéma Zod : un champ invalide ou un poids manquant arrête le démarrage, avec le nom du champ.
+Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, ADR-010 dans la mémoire du projet). Ils sont en base, dans la table `DetectionRules`, et se modifient depuis la console (**Security → Detection rules**) ou par l'API, sans redéploiement : chaque processus les relit en 30 s au plus.
 
-| Clé | Contenu |
+- **Règles communes** : posées par la migration `20261215190000_detection_rules`, modifiables par un administrateur de la plateforme (`PUT /api/platform/detection-rules`).
+- **Règles du workspace** : ses propres marques, mots d'hameçonnage, extensions et poids, ajoutés aux règles communes sans les modifier ; rôle `ADMIN` (`PUT /api/workspace/detection-rules`).
+- **Lecture** : `GET /api/workspace/detection-rules` renvoie les deux.
+
+| Champ | Contenu |
 |---|---|
 | `brands` | Marques très imitées (mot cherché → domaines officiels), détectées sans `PROTECTED_DOMAINS` |
 | `phishingWords`, `riskySuffixes` | Mots d'hameçonnage, extensions jetables |
@@ -425,7 +429,7 @@ Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, mémoire
 | `networks` | Fragments de noms d'opérateurs : hébergeurs (clics automatiques), mobiles |
 | `scores`, `limits` | Poids de chaque indice et seuils (âge du domaine, sous-domaines…) |
 
-Pour l'adapter sans toucher au code : copie le fichier, modifie-le, puis indique son chemin dans `DETECTION_RULES_FILE`. Les clés `$comment` servent de documentation et sont ignorées.
+Chaque modification est validée (un poids manquant ou hors de 0–100 est refusé avec le nom du champ) et inscrite au journal d'audit (`detection.changed`). Au démarrage, des règles communes absentes ou invalides arrêtent l'API.
 
 ## Déploiement (Render + Vercel)
 

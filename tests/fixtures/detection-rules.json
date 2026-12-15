@@ -1,7 +1,5 @@
 {
-  "$comment": "Données de détection de Klio (heuristiques anti-hameçonnage, réseaux, raccourcisseurs). Versionnées ici, validées au démarrage ; remplaçables sans toucher au code via DETECTION_RULES_FILE. Voir ADR-009.",
   "brands": {
-    "$comment": "Marques très imitées, détectées sans PROTECTED_DOMAINS. Clé : mot cherché comme mot entier dans l'hôte (noms distinctifs seulement : orange, free, apple… donneraient des faux positifs). Valeur : domaines officiels.",
     "paypal": [
       "paypal.com",
       "paypal.me",
@@ -174,7 +172,6 @@
     "cyou"
   ],
   "confusables": {
-    "$comment": "Caractères qui ressemblent à des lettres latines (cyrillique, grec, chiffres…) : sous-ensemble des « confusables » Unicode utilisés dans les attaques par homographe. `i` et `l` sont fusionnés.",
     "а": "a",
     "в": "b",
     "с": "c",
@@ -263,7 +260,6 @@
     "u.to"
   ],
   "networks": {
-    "$comment": "Classement du réseau d'un clic d'après le nom de l'opérateur (ASN). hosting : clics presque toujours automatiques (hébergeurs, scanners de messagerie). Exclus volontairement : les proxys qui relaient de vrais employés (Zscaler, Cisco Umbrella, Cloudflare WARP…).",
     "hosting": [
       "amazon",
       "aws",
@@ -305,7 +301,6 @@
     ]
   },
   "scores": {
-    "$comment": "Poids des indices heuristiques (le score d'une URL est leur somme, plafonnée à 100 ; seuils : RISK_WARN_SCORE, RISK_BLOCK_SCORE). Les preuves directes (flux de menaces, listes noires) bloquent toujours.",
     "tld_swap": 60,
     "homograph": 80,
     "typosquat": 70,
@@ -330,7 +325,6 @@
     "urlhaus_known": 30
   },
   "limits": {
-    "$comment": "Seuils des heuristiques.",
     "typosquatMinLength": 4,
     "typosquatTwoEditsLength": 8,
     "brandInDomainMinLength": 5,

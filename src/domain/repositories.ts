@@ -19,6 +19,7 @@ import type {
     UrlScan,
 } from "./entities/Security";
 import type { DeliveryStatus, WebhookDelivery } from "./entities/WebhookDelivery";
+import type { DetectionRules, WorkspaceDetection } from "./security/rules";
 
 /** Portée d'une liste : un workspace, plus les données de plateforme pour le super-admin. */
 export type WorkspaceFilter = { workspaceId: string; includePlatform?: boolean };
@@ -281,6 +282,30 @@ export type StoredSecurityPolicy = SecurityPolicy & { updatedAt: Date; updatedBy
 export interface ISecurityPolicyRepository {
     find(workspaceId: string): Promise<StoredSecurityPolicy | null>;
     save(workspaceId: string, policy: SecurityPolicy, userId: string | null): Promise<StoredSecurityPolicy>;
+}
+
+// --- Règles de détection (ADR-010) ---------------------------------------------------
+
+/** Ligne brute : validée par l'application (une ligne abîmée ne doit pas passer inaperçue). */
+export type StoredDetectionRow = {
+    brands: unknown;
+    phishingWords: string[];
+    riskySuffixes: string[];
+    shorteners: string[];
+    hostingNetworks: string[];
+    mobileNetworks: string[];
+    confusables: unknown;
+    scores: unknown;
+    limits: unknown;
+    updatedAt: Date;
+    updatedByUserId: string | null;
+};
+
+export interface IDetectionRulesRepository {
+    platform(): Promise<StoredDetectionRow | null>;
+    workspace(workspaceId: string): Promise<StoredDetectionRow | null>;
+    savePlatform(rules: DetectionRules, userId: string | null): Promise<void>;
+    saveWorkspace(workspaceId: string, rules: WorkspaceDetection, userId: string | null): Promise<void>;
 }
 
 // --- Comptes et workspaces (ADR-005) -------------------------------------------------

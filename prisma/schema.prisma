@@ -31,13 +31,14 @@ model Workspace {
   slug      String   @unique
   createdAt DateTime @default(now())
 
-  memberships  Membership[]
-  apiKeys      ApiKey[]
-  invitations  Invitation[]
+  memberships    Membership[]
+  apiKeys        ApiKey[]
+  invitations    Invitation[]
   links          Link[]
   campaigns      PhishingCampaign[]
   auditEntries   AuditEntry[]
   securityPolicy SecurityPolicy?
+  detectionRules DetectionRules?
   domains        Domain[]
 }
 
@@ -81,6 +82,27 @@ model SecurityPolicy {
   updatedByUserId  String?
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+/// Règles de détection (ADR-010). La ligne « platform » (workspaceId null) porte les règles
+/// communes, posées par la migration ; une ligne par workspace porte ses ajouts (marques,
+/// mots, extensions) et ses poids propres. Modifiables depuis la console et l'API.
+model DetectionRules {
+  id              String   @id @default(uuid())
+  workspaceId     String?  @unique
+  brands          Json     @default("{}")
+  phishingWords   String[] @default([])
+  riskySuffixes   String[] @default([])
+  shorteners      String[] @default([])
+  hostingNetworks String[] @default([])
+  mobileNetworks  String[] @default([])
+  confusables     Json     @default("{}")
+  scores          Json     @default("{}")
+  limits          Json     @default("{}")
+  updatedAt       DateTime @default(now()) @updatedAt
+  updatedByUserId String?
+
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 }
 
 enum WorkspaceRole {
@@ -144,25 +166,25 @@ model Invitation {
 // --- Liens ------------------------------------------------------------------------------
 
 model Link {
-  id               String     @id @default(uuid())
+  id               String        @id @default(uuid())
   workspaceId      String
-  code             String     @unique
+  code             String        @unique
   targetUrl        String
   title            String?
   description      String?
   imageUrl         String?
-  tags             String[]   @default([])
+  tags             String[]      @default([])
   passwordHash     String?
   /// Règles de routage (pays / appareil / OS) et variantes A/B, validées côté application.
   routing          Json?
-  trackConversions Boolean    @default(false)
+  trackConversions Boolean       @default(false)
   /// Autorise la page publique /verify/:code (stats vérifiables).
-  publicStats      Boolean    @default(false)
+  publicStats      Boolean       @default(false)
   expiresAt        DateTime?
   maxClicks        Int?
   /// Compteur de clics humains, incrémenté atomiquement à la redirection.
-  clickCount       Int        @default(0)
-  status           LinkStatus @default(ACTIVE)
+  clickCount       Int           @default(0)
+  status           LinkStatus    @default(ACTIVE)
   webhookUrl       String?
   webhookSecret    String?
   /// Raison du blocage de sécurité (statut BLOCKED).
@@ -175,8 +197,8 @@ model Link {
   /// Dernière analyse de la destination (revérification périodique).
   lastScanAt       DateTime?
   riskScore        Int?
-  createdAt        DateTime   @default(now())
-  updatedAt        DateTime   @default(now()) @updatedAt
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @default(now()) @updatedAt
 
   workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   domain         Domain?           @relation(fields: [domainHost], references: [hostname], onDelete: NoAction)

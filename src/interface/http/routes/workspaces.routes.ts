@@ -11,9 +11,11 @@ import {
     MemberListResponse,
     WorkspacePageResponse,
     SecurityPolicyResponse,
+    DetectionRulesResponse,
     WorkspaceResponse,
 } from "../responses";
 import { IdParams, PageQuery, SecurityModeSchema } from "../schemas";
+import { PlatformDetectionSchema, WorkspaceDetectionSchema } from "../../../application/security/detectionSchemas";
 
 const Role = z.enum(WORKSPACE_ROLES);
 const Name = z.string().trim().min(1).max(100);
@@ -87,6 +89,48 @@ export function workspaceRoutes(c: Container): FastifyPluginAsyncZod {
                 config: { role: "ADMIN" },
             },
             async (req) => c.policies.update(req.principal, req.body),
+        );
+
+        // --- Règles de détection (ADR-010) -----------------------------------------------
+
+        app.get(
+            "/workspace/detection-rules",
+            {
+                schema: {
+                    tags,
+                    summary: "Detection rules in force: common rules, plus this workspace's own brands, words and weights",
+                    response: { 200: DetectionRulesResponse },
+                },
+            },
+            async (req) => c.detection.view(req.principal),
+        );
+
+        app.put(
+            "/workspace/detection-rules",
+            {
+                schema: {
+                    tags,
+                    summary: "Set this workspace's own brands, phishing words, risky extensions and weights (added to the common rules)",
+                    body: WorkspaceDetectionSchema,
+                    response: { 200: DetectionRulesResponse },
+                },
+                config: { role: "ADMIN" },
+            },
+            async (req) => c.detection.updateWorkspace(req.principal, req.body),
+        );
+
+        app.put(
+            "/platform/detection-rules",
+            {
+                schema: {
+                    tags,
+                    summary: "Replace the common detection rules (platform administrators)",
+                    body: PlatformDetectionSchema,
+                    response: { 200: DetectionRulesResponse },
+                },
+                config: { platform: true },
+            },
+            async (req) => c.detection.updatePlatform(req.principal, req.body),
         );
 
         // --- Membres ------------------------------------------------------------------
