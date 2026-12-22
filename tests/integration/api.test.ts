@@ -56,6 +56,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
             SCAN_CACHE_TTL_MINUTES: "0",
             SMTP_URL: "smtp://unused.invalid",
             MAIL_FROM: "verif@entreprise.fr",
+            CONSOLE_URL: "https://console.example.com",
             METRICS_TOKEN: "metrics-token-for-tests",
         });
         c = await createContainer(env, {
@@ -404,7 +405,12 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
 
         // Invitation : nouveau membre d'Acme seulement.
         const invite = json(await app.inject({ method: "POST", url: "/api/workspace/invitations", headers: inAcme, payload: { email: "dev@acme.example", role: "MEMBER" } }));
-        const accepted = await app.inject({ method: "POST", url: "/api/auth/invitations/accept", payload: { token: invite.token, name: "Dev", password: "another long password" } });
+        expect(invite.emailed).toBe(true);
+        const resent = json(await app.inject({ method: "POST", url: `/api/workspace/invitations/${invite.id}/resend`, headers: inAcme }));
+        expect(resent).toMatchObject({ id: invite.id, emailed: true });
+        expect(sent.map((m) => m.to)).toEqual(["dev@acme.example", "dev@acme.example"]);
+        expect(sent[1]!.text).toContain(`https://console.example.com/invite?token=${resent.token}`);
+        const accepted = await app.inject({ method: "POST", url: "/api/auth/invitations/accept", payload: { token: resent.token, name: "Dev", password: "another long password" } });
         expect(accepted.statusCode).toBe(200);
         expect(json(accepted).workspaceId).toBe(ws.id);
         const dev = { cookie: String(accepted.headers["set-cookie"]).split(";")[0]!, "x-requested-with": "klio" };

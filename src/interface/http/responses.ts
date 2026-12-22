@@ -75,8 +75,10 @@ export const InvitationResponse = z.object({
     role: Role,
     createdAt: DateTime,
     expiresAt: DateTime,
-    /** Seulement à la création : jeton à transmettre à l'invité. */
+    /** Seulement à la création et au renvoi : jeton à transmettre à l'invité. */
     token: z.string().optional(),
+    /** Avec le jeton : l'e-mail d'invitation est-il parti ? */
+    emailed: z.boolean().optional(),
 });
 export const InvitationListResponse = z.object({ items: z.array(InvitationResponse) });
 

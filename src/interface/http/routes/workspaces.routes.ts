@@ -21,6 +21,9 @@ const Role = z.enum(WORKSPACE_ROLES);
 const Name = z.string().trim().min(1).max(100);
 const UserParams = z.object({ userId: z.uuid() });
 
+/** Chaque invitation peut envoyer un e-mail à une adresse libre : borner l'usage comme relais de spam. */
+const inviteLimit = { rateLimit: { max: 30, timeWindow: "1 hour" } };
+
 /** Workspaces, membres, invitations, clés d'API (ADR-005). */
 export function workspaceRoutes(c: Container): FastifyPluginAsyncZod {
     const admin = c.useCases.workspaces;
@@ -169,15 +172,27 @@ export function workspaceRoutes(c: Container): FastifyPluginAsyncZod {
             {
                 schema: {
                     tags,
-                    summary: "Invite someone (the token is returned once, valid 7 days)",
+                    summary: "Invite someone by e-mail when sending is configured (the token is returned once, valid 7 days)",
                     body: z.object({ email: z.email().max(254), role: Role.default("MEMBER") }),
                     response: { 201: InvitationResponse },
                 },
-                config: { role: "ADMIN" },
+                config: { role: "ADMIN", ...inviteLimit },
             },
             async (req, reply) => {
-                const { invitation, token } = await admin.invite(req.principal, req.body.email, req.body.role);
-                return reply.code(201).send(presentInvitation(invitation, token));
+                const sent = await admin.invite(req.principal, req.body.email, req.body.role);
+                return reply.code(201).send(presentInvitation(sent.invitation, sent));
+            },
+        );
+
+        app.post(
+            "/workspace/invitations/:id/resend",
+            {
+                schema: { tags, summary: "Send an invitation again with a new link (the previous one stops working)", params: IdParams, response: { 200: InvitationResponse } },
+                config: { role: "ADMIN", ...inviteLimit },
+            },
+            async (req) => {
+                const sent = await admin.resendInvitation(req.principal, req.params.id);
+                return presentInvitation(sent.invitation, sent);
             },
         );
 

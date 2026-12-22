@@ -11,6 +11,7 @@ import {
 import { Accounts } from "./application/accounts/Accounts";
 import { Authenticator } from "./application/accounts/Authenticator";
 import { SessionTokens } from "./application/accounts/tokens";
+import { InvitationMailer } from "./application/accounts/InvitationMailer";
 import { WorkspaceAdmin } from "./application/accounts/WorkspaceAdmin";
 import { AuditLog } from "./application/audit/AuditLog";
 import { RunAnchoringUseCase } from "./application/anchors/RunAnchoring";
@@ -292,7 +293,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
 
     const useCases = {
         accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
-        workspaces: new WorkspaceAdmin(repos.accounts),
+        workspaces: new WorkspaceAdmin(repos.accounts, new InvitationMailer(mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger)),
         createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains, repos.folders, audit),
         updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains, repos.folders),
         configureWebhook: new ConfigureWebhookUseCase(repos.links, webhookPolicy),

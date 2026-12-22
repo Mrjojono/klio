@@ -12,9 +12,13 @@ import {
 import { BusinessRuleError, ForbiddenError, NotFoundError } from "../../domain/errors";
 import type { IAccountRepository, Page, PageQuery } from "../../domain/repositories";
 import type { Identity } from "./Authenticator";
+import type { InvitationMailer } from "./InvitationMailer";
 import { newApiKey, newInvitationToken, tokenHash } from "./tokens";
 
 const INVITATION_TTL_MS = 7 * 86_400_000;
+
+/** `emailed` : faux, le lien est à transmettre à la main. */
+export type SentInvitation = { invitation: Invitation; token: string; emailed: boolean };
 
 function requireRole(p: Principal, min: WorkspaceRole) {
     if (!roleAtLeast(p.role, min)) throw new ForbiddenError(`This action needs the ${min} role`);
@@ -27,7 +31,10 @@ function requireGrantable(p: Principal, role: WorkspaceRole) {
 
 /** Workspaces, membres, invitations et clés d'API. Chaque méthode reste dans le workspace du principal. */
 export class WorkspaceAdmin {
-    constructor(private readonly repo: IAccountRepository) {}
+    constructor(
+        private readonly repo: IAccountRepository,
+        private readonly mail: InvitationMailer | null = null,
+    ) {}
 
     /** Workspaces visibles : ceux du membre ; tous pour le super-admin. */
     async list(identity: Identity, query: PageQuery): Promise<Page<WorkspaceWithRole>> {
@@ -111,7 +118,7 @@ export class WorkspaceAdmin {
     // --- Invitations ----------------------------------------------------------------------
 
     /** Renvoie le jeton une seule fois : il n'est stocké que haché. */
-    async invite(p: Principal, email: string, role: WorkspaceRole, now = new Date()): Promise<{ invitation: Invitation; token: string }> {
+    async invite(p: Principal, email: string, role: WorkspaceRole, now = new Date()): Promise<SentInvitation> {
         requireRole(p, "ADMIN");
         requireGrantable(p, role);
         const token = newInvitationToken();
@@ -123,7 +130,29 @@ export class WorkspaceAdmin {
             invitedByUserId: p.userId,
             expiresAt: new Date(now.getTime() + INVITATION_TTL_MS),
         });
-        return { invitation, token };
+        return this.deliver(invitation, token);
+    }
+
+    /** Renvoie l'invitation avec un nouveau lien : le jeton d'origine n'est pas conservé, il cesse de marcher. */
+    async resendInvitation(p: Principal, id: string, now = new Date()): Promise<SentInvitation> {
+        requireRole(p, "ADMIN");
+        const existing = await this.repo.findInvitation(id, p.workspaceId);
+        if (!existing) throw new NotFoundError("Invitation");
+        // Le lien donne le rôle : un admin n'en obtient pas un pour une invitation d'owner.
+        requireGrantable(p, existing.role);
+        const token = newInvitationToken();
+        const invitation = await this.repo.renewInvitation(id, p.workspaceId, {
+            tokenHash: tokenHash(token),
+            expiresAt: new Date(now.getTime() + INVITATION_TTL_MS),
+        });
+        if (!invitation) throw new NotFoundError("Invitation");
+        return this.deliver(invitation, token);
+    }
+
+    private async deliver(invitation: Invitation, token: string): Promise<SentInvitation> {
+        const ws = this.mail && (await this.repo.findWorkspace(invitation.workspaceId));
+        const emailed = Boolean(ws && (await this.mail!.send(invitation, token, ws.name)));
+        return { invitation, token, emailed };
     }
 
     async invitations(p: Principal): Promise<Invitation[]> {

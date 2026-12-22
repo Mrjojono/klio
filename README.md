@@ -143,6 +143,7 @@ Chaque lien, campagne et entrée du journal appartient à un **workspace**. Les 
 | `OWNER` | tout, y compris les owners et la suppression du workspace |
 
 - **Mode ouvert** : sans `ADMIN_API_KEY` et sans aucun compte, `/api` est ouvert sur le workspace par défaut, comme avant.
+- **Invitations** : `POST /api/workspace/invitations { email, role }` envoie un e-mail si `SMTP_URL`, `MAIL_FROM` et `CONSOLE_URL` sont définies. La réponse contient toujours le jeton, avec `emailed: true` ou `false` : en cas d'échec, le lien se transmet à la main. `POST /api/workspace/invitations/:id/resend` crée un nouveau lien, et l'ancien cesse de marcher.
 - **Premier compte** : `POST /api/auth/setup { email, name, password, adminKey? }`, possible tant qu'aucun compte n'existe. Il demande `adminKey` quand `ADMIN_API_KEY` est définie. Ce compte est super-admin et owner du workspace `default`, qui contient toutes les données d'avant.
 - **Comptes suivants** : sur invitation (`POST /api/workspace/invitations`, puis `POST /api/auth/invitations/accept`). Avec `ALLOW_SIGNUP=true`, l'inscription est libre (`POST /api/auth/signup`) et chaque inscrit reçoit son propre workspace.
 - **Clés d'API** : `POST /api/workspace/api-keys { name, role }`. La clé (`klio_…`) n'est affichée qu'une fois ; seule son empreinte est stockée. Elle s'utilise en `Authorization: Bearer` et est révocable.
@@ -452,7 +453,7 @@ Chaque modification est validée (un poids manquant ou hors de 0–100 est refus
 
 - **Backend sur Render** : `render.yaml` (Render > New > Blueprint > ce dépôt) crée l'API (`klio-api`) et Redis (Key Value, `noeviction` pour BullMQ), en offre gratuite. PostgreSQL est chez Neon (projet `klio`, Frankfurt) : `DATABASE_URL` est demandée à la création, avec la chaîne directe (sans `-pooler`). L'image vient du `Dockerfile` : elle télécharge les bases DB-IP, puis `scripts/start.sh` applique les migrations et démarre l'API. Avec `RUN_WORKERS=true`, les workers tournent dans le même conteneur, sans seconde copie de la base de géolocalisation : environ 290 Mo sur 512.
   - **Secrets** : `IP_HASH_SECRET`, `ADMIN_API_KEY` et `METRICS_TOKEN` sont générés par Render dans le groupe `klio-secrets`. Rien à créer à la main, et rien dans GitHub.
-  - **Rien d'obligatoire à saisir** : `PUBLIC_BASE_URL` vaut `https://klio-api.onrender.com` dans le blueprint. À changer si ce nom est pris ou pour ton domaine de liens. Facultatifs : `PROTECTED_DOMAINS`, `URLHAUS_AUTH_KEY`, `SAFE_BROWSING_API_KEY`.
+  - **Rien d'obligatoire à saisir** : `PUBLIC_BASE_URL` vaut `https://klio-api.onrender.com` dans le blueprint. À changer si ce nom est pris ou pour ton domaine de liens. Facultatifs : `SMTP_URL` et `MAIL_FROM` (port **2525** : l'offre gratuite de Render bloque 25, 465 et 587), `PROTECTED_DOMAINS`, `URLHAUS_AUTH_KEY`, `SAFE_BROWSING_API_KEY`.
   - **Premier compte** : ouvrir la console, puis « Set up Klio » avec l'`ADMIN_API_KEY` lue dans le tableau de bord Render.
   - **Déploiements** : `autoDeployTrigger: checksPass` ne déploie un push sur `main` qu'après une CI GitHub au vert.
   - **Limites de l'offre gratuite** :

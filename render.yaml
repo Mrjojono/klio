@@ -55,6 +55,15 @@ envVarGroups:
       # klio-api est déjà pris sur Render, ou pour ton propre domaine de liens.
       - key: PUBLIC_BASE_URL
         value: https://klio-api.onrender.com
+      # Adresse de la console : lien des e-mails d'invitation.
+      - key: CONSOLE_URL
+        value: https://klio-web.vercel.app
+      # Facultatif : envoi des e-mails. L'offre gratuite de Render bloque les ports 25, 465 et 587 :
+      # prendre un service qui accepte le port 2525 (ex. smtp://user:key@smtp-relay.brevo.com:2525).
+      - key: SMTP_URL
+        sync: false
+      - key: MAIL_FROM
+        sync: false
       # Render place un proxy devant le service : faire confiance au dernier saut.
       - key: TRUST_PROXY
         value: "1"

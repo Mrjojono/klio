@@ -342,6 +342,13 @@ export class InMemoryAccounts implements IAccountRepository {
     async listInvitations(workspaceId: string) {
         return this.invites.filter((i) => i.workspaceId === workspaceId && !i.acceptedAt);
     }
+    async findInvitation(id: string, workspaceId: string) {
+        return this.invites.find((i) => i.id === id && i.workspaceId === workspaceId) ?? null;
+    }
+    async renewInvitation(id: string, workspaceId: string, patch: Pick<Invitation, "tokenHash" | "expiresAt">) {
+        const inv = this.invites.find((i) => i.id === id && i.workspaceId === workspaceId && !i.acceptedAt);
+        return inv ? Object.assign(inv, patch) : null;
+    }
     async deleteInvitation(id: string, workspaceId: string) {
         const before = this.invites.length;
         this.invites = this.invites.filter((i) => !(i.id === id && i.workspaceId === workspaceId));
