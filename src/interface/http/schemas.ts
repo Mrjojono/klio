@@ -175,7 +175,7 @@ export const ConversionBody = z.object({
     clickId: z.uuid().describe("Value of the klio_id parameter received on the destination page"),
     type: z.enum(ConversionType),
     name: Text(100).optional(),
-    amount: z.number().int().min(0).optional().describe("In minor units (cents)"),
+    amount: z.number().int().min(0).optional().describe("In the smallest unit of the currency: 4990 for 49.90 EUR, 5000 for 5000 XOF (no cents)"),
     currency: z.string().length(3).optional(),
     externalId: Text(200).optional().describe("Client-side identifier: makes the call idempotent"),
     metadata: z.record(z.string(), z.unknown()).optional(),

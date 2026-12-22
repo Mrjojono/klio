@@ -412,7 +412,7 @@ export const MarketingCampaignCompareResponse = z.object({
     items: z.array(z.object({ campaign: MarketingCampaignResponse, summary: Summary, timeseries: Series, conversions: CampaignConversions })),
 });
 
-const Money = z.object({ currency: z.string().nullable(), amount: z.number().describe("In minor units (cents)") });
+const Money = z.object({ currency: z.string().nullable(), amount: z.number().describe("In the smallest unit of the currency: cents for EUR, whole francs for XOF") });
 const ConversionCounts = z.object({
     leads: z.number(),
     sales: z.number(),
