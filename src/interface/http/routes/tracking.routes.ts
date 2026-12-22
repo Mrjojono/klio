@@ -6,7 +6,7 @@ import { resolveLink } from "../../../application/links/resolveLink";
 import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
-import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse, PlacesResponse, TopLinkPageResponse } from "../responses";
+import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, ConversionsByResponse, LinkStatsResponse, OverviewResponse, PlacesResponse, TopLinkPageResponse } from "../responses";
 import { DIMENSIONS, type AnalyticsFilters } from "../../../domain/analytics";
 import { resolveRange } from "../../../application/stats/GetLinkStats";
 import { BreakdownExportQuery, BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, PlacesQuery, StatsQuery, TopLinksQuery } from "../schemas";
@@ -119,6 +119,39 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     .type("text/csv; charset=utf-8")
                     .header("content-disposition", `attachment; filename="klio-${dimension}.csv"`)
                     .send(csvLine([dimension, "clicks"]) + rows.map((r) => csvLine([r.value, r.clicks])).join(""));
+            },
+        );
+
+        app.get(
+            "/analytics/conversions",
+            {
+                schema: {
+                    tags: ["stats"],
+                    summary: "Which sources bring leads and sales: conversions by dimension of the click, page by page",
+                    querystring: BreakdownQuery,
+                    response: { 200: ConversionsByResponse },
+                },
+            },
+            async (req) => {
+                const { dimension, limit, offset } = req.query;
+                const scope = analyticsScope(req.principal.workspaceId, req.query);
+                const range = statsRange(req.query);
+                const [totals, rows] = await Promise.all([
+                    c.repos.analytics.conversions(scope, range),
+                    c.repos.analytics.conversionsBy(scope, range, dimension, limit + 1, offset),
+                ]);
+                const count = (type: string) => totals.filter((t) => t.type === type).reduce((n, t) => n + t.count, 0);
+                return {
+                    dimension,
+                    totals: {
+                        leads: count("LEAD"),
+                        sales: count("SALE"),
+                        custom: count("CUSTOM"),
+                        revenue: totals.filter((t) => t.type === "SALE" && t.amount).map(({ currency, amount }) => ({ currency, amount })),
+                    },
+                    items: rows.slice(0, limit),
+                    hasMore: rows.length > limit,
+                };
             },
         );
 

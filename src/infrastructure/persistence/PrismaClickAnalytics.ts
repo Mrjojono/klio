@@ -5,6 +5,7 @@ import {
     type AnalyticsScope,
     type AnalyticsSummary,
     type BreakdownRow,
+    type ConversionRow,
     type ClickPlaces,
     type ConversionTotals,
     type Dimension,
@@ -82,11 +83,26 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
                 Prisma.sql`${col("linkId")} IN (SELECT "linkId" FROM "MarketingCampaignLink" WHERE "campaignId" = ${scope.campaignId})`,
             );
         }
-        for (const d of DIMENSIONS) {
-            const value = scope.filters?.[d];
-            if (value !== undefined) parts.push(Prisma.sql`COALESCE(${col(COLUMNS[d])}, 'unknown') = ${value}`);
-        }
+        parts.push(...this.filters(scope, alias));
         return Prisma.join(parts, " AND ");
+    }
+
+    /** Filtres par dimension, sur ClickEvent. */
+    private filters(scope: AnalyticsScope, alias = ""): Prisma.Sql[] {
+        return DIMENSIONS.flatMap((d) => {
+            const value = scope.filters?.[d];
+            return value === undefined ? [] : [Prisma.sql`COALESCE(${Prisma.raw(`${alias ? `${alias}.` : ""}"${COLUMNS[d]}"`)}, 'unknown') = ${value}`];
+        });
+    }
+
+    /**
+     * Conversions de la période, avec leur clic (alias cv, l, c). Peu nombreuses : toujours lues
+     * directement. Celles d'un clic classé robot comptent aussi : une vente reste une vente.
+     */
+    private converted(scope: AnalyticsScope, range: AnalyticsRange) {
+        return Prisma.sql`"Conversion" cv JOIN "Link" l ON l."id" = cv."linkId" JOIN "ClickEvent" c ON c."id" = cv."clickId"
+            WHERE ${Prisma.join([linkScope(scope), ...this.filters(scope, "c")], " AND ")}
+              AND cv."createdAt" >= ${range.from} AND cv."createdAt" < ${range.to}`;
     }
 
     private events(scope: AnalyticsScope, range: AnalyticsRange, alias = "") {
@@ -276,14 +292,45 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     }
 
     async conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]> {
-        // Les conversions sont peu nombreuses : toujours lues directement.
         return this.prisma.$queryRaw<ConversionTotals[]>`
             SELECT cv."type"::text AS type, cv."currency", COUNT(*)::int AS count,
-                   COALESCE(SUM(cv."amount"), 0)::int AS amount
-            FROM "Conversion" cv JOIN "Link" l ON l."id" = cv."linkId"
-            WHERE ${linkScope(scope)}
-              AND cv."createdAt" >= ${range.from} AND cv."createdAt" < ${range.to}
+                   COALESCE(SUM(cv."amount"), 0)::float8 AS amount
+            FROM ${this.converted(scope, range)}
             GROUP BY 1, 2 ORDER BY 1, 2`;
+    }
+
+    async conversionsBy(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset = 0): Promise<ConversionRow[]> {
+        const value = Prisma.raw(`COALESCE(c."${COLUMNS[dimension]}", 'unknown')`);
+        const rows = await this.prisma.$queryRaw<Omit<ConversionRow, "clicks" | "revenue">[]>`
+            SELECT ${value} AS value,
+                   COUNT(*) FILTER (WHERE cv."type" = 'LEAD')::int AS leads,
+                   COUNT(*) FILTER (WHERE cv."type" = 'SALE')::int AS sales,
+                   COUNT(*) FILTER (WHERE cv."type" = 'CUSTOM')::int AS custom
+            FROM ${this.converted(scope, range)}
+            GROUP BY 1 ORDER BY sales DESC, leads DESC, custom DESC, 1 LIMIT ${limit} OFFSET ${offset}`;
+        if (!rows.length) return [];
+        // Montants et clics : seulement pour les valeurs de la page.
+        const values = Prisma.join(rows.map((r) => r.value));
+        const [money, clicks] = await Promise.all([
+            this.prisma.$queryRaw<{ value: string; currency: string | null; amount: number }[]>`
+                SELECT ${value} AS value, cv."currency", SUM(cv."amount")::float8 AS amount
+                FROM ${this.converted(scope, range)} AND cv."type" = 'SALE' AND cv."amount" IS NOT NULL AND ${value} IN (${values})
+                GROUP BY 1, 2 ORDER BY 3 DESC, 2`,
+            this.useRollups(scope, range)
+                ? this.prisma.$queryRaw<BreakdownRow[]>`
+                    SELECT "value", SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks
+                    FROM "ClickDailyDimension"
+                    WHERE ${this.days(scope, range)} AND "dimension" = ${dimension} AND "value" IN (${values}) GROUP BY 1`
+                : this.prisma.$queryRaw<BreakdownRow[]>`
+                    SELECT ${value} AS value, COUNT(*)::int AS clicks
+                    FROM "ClickEvent" c WHERE ${this.events(scope, range, "c")} AND ${value} IN (${values}) GROUP BY 1`,
+        ]);
+        const clicksOf = new Map(clicks.map((c) => [c.value, c.clicks]));
+        return rows.map((r) => ({
+            ...r,
+            clicks: clicksOf.get(r.value) ?? 0,
+            revenue: money.filter((m) => m.value === r.value).map(({ currency, amount }) => ({ currency, amount })),
+        }));
     }
 
     async topLinks(scope: AnalyticsScope, range: AnalyticsRange, limit: number, offset = 0): Promise<TopLinkRow[]> {

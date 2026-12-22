@@ -54,6 +54,12 @@ export type AnalyticsSummary = {
 
 export type TimeBucket = { bucket: Date; clicks: number; uniqueVisitors: number };
 export type BreakdownRow = { value: string; clicks: number };
+export type Money = { currency: string | null; amount: number };
+/**
+ * Conversions amenées par une valeur (ex. « news.example »). Comptées à leur date, comme les
+ * totaux ; `clicks` : clics de la même période. `revenue` : ventes seulement, une ligne par devise.
+ */
+export type ConversionRow = { value: string; clicks: number; leads: number; sales: number; custom: number; revenue: Money[] };
 export type ConversionTotals = { type: string; count: number; currency: string | null; amount: number };
 
 /**
@@ -72,8 +78,9 @@ export interface IClickAnalytics {
     breakdowns<D extends Dimension>(scope: AnalyticsScope, range: AnalyticsRange, dimensions: readonly D[], limit: number): Promise<Record<D, BreakdownRow[]>>;
     /** Lieux des clics, les plus cliqués d'abord. */
     places(scope: AnalyticsScope, range: AnalyticsRange, limit: number): Promise<ClickPlaces>;
-    /** Ne tient pas compte de `scope.filters`. */
     conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]>;
+    /** Valeurs d'une dimension qui ont amené au moins une conversion, par ventes puis prospects. */
+    conversionsBy(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset?: number): Promise<ConversionRow[]>;
     topLinks(scope: AnalyticsScope, range: AnalyticsRange, limit: number, offset?: number): Promise<TopLinkRow[]>;
     linkStatusCounts(workspaceId: string): Promise<Record<string, number>>;
 }
