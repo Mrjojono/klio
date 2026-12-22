@@ -52,6 +52,8 @@ export interface ILinkRepository {
     update(link: Link, patch: LinkPatch): Promise<Link>;
     delete(id: string): Promise<void>;
     list(query: LinkListQuery): Promise<Page<Link>>;
+    /** Le lien est-il dans ce dossier et cette campagne ? */
+    isInGroups(id: string, groups: { folderId?: string; campaignId?: string }): Promise<boolean>;
     /** Change le statut seulement s'il vaut `from`. Renvoie true si la transition a eu lieu. */
     transitionStatus(id: string, from: LinkStatus, to: LinkStatus): Promise<boolean>;
     findExpiredActive(now: Date, limit: number): Promise<Link[]>;
@@ -296,6 +298,17 @@ export type StoredSecurityPolicy = SecurityPolicy & { updatedAt: Date; updatedBy
 export type SpikeOrigins = Pick<ClickSpike, "topCountry" | "topReferer" | "topNetwork">;
 export type NewClickSpike = Omit<ClickSpike, "id" | "endedAt" | "reviewedAt" | "reviewedByUserId">;
 
+export type ClickSpikeQuery = PageQuery & {
+    workspaceId: string;
+    status?: "open" | "reviewed";
+    linkId?: string;
+    folderId?: string;
+    campaignId?: string;
+    /** Pics actifs à un moment de la période. */
+    from?: Date;
+    to?: Date;
+};
+
 export interface IClickSpikeRepository {
     /** Liens au-dessus du minimum de leur workspace entre `from` et `to` (alertes actives seulement). */
     candidates(from: Date, to: Date): Promise<SpikeCandidate[]>;
@@ -306,7 +319,7 @@ export interface IClickSpikeRepository {
     extend(id: string, window: { clicks: number; botClicks: number }, at: Date): Promise<void>;
     /** Referme les pics non revus depuis `before`. */
     closeQuiet(before: Date): Promise<number>;
-    list(query: PageQuery & { workspaceId: string; status?: "open" | "reviewed" }): Promise<Page<ClickSpikeView>>;
+    list(query: ClickSpikeQuery): Promise<Page<ClickSpikeView>>;
     review(id: string, workspaceId: string, userId: string | null, at: Date): Promise<ClickSpikeView | null>;
     settings(workspaceId: string): Promise<ClickAlertSettings>;
     saveSettings(workspaceId: string, input: ClickAlertSettings): Promise<ClickAlertSettings>;

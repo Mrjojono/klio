@@ -55,6 +55,11 @@ export class PrismaLinkRepository implements ILinkRepository {
         await this.prisma.link.delete({ where: { id } });
     }
 
+    async isInGroups(id: string, { folderId, campaignId }: { folderId?: string; campaignId?: string }): Promise<boolean> {
+        const where = { id, folderId, campaigns: campaignId ? { some: { campaignId } } : undefined };
+        return (await this.prisma.link.count({ where })) > 0;
+    }
+
     async list(query: LinkListQuery): Promise<Page<Link>> {
         const where: Prisma.LinkWhereInput = {
             workspaceId: query.workspaceId,

@@ -98,6 +98,10 @@ export class InMemoryLinks implements ILinkRepository {
     async delete(id: string) {
         this.byId.delete(id);
     }
+    async isInGroups(id: string, { folderId }: { folderId?: string }) {
+        const link = this.byId.get(id);
+        return Boolean(link) && (!folderId || link!.folderId === folderId);
+    }
     async list() {
         return { items: [...this.byId.values()], nextCursor: null };
     }

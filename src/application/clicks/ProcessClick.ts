@@ -53,10 +53,13 @@ export class ProcessClickUseCase {
         const link = await this.links.findById(click.linkId);
         if (!link) return;
 
-        const view = clickView({ ...click, ...(geo ?? {}), isBot, enrichedAt: now });
+        const enriched = { ...click, ...(geo ?? {}), isBot, enrichedAt: now };
+        const view = clickView(enriched);
+        const { latitude, longitude } = enriched;
+        const position = latitude != null && longitude != null ? { latitude, longitude } : null;
 
         await this.bus
-            .publish(CLICKS_CHANNEL, { type: "click", workspaceId: link.workspaceId, linkId: link.id, code: link.code, click: view })
+            .publish(CLICKS_CHANNEL, { type: "click", workspaceId: link.workspaceId, linkId: link.id, code: link.code, position, click: view })
             .catch((err) => this.logger.warn({ err }, "realtime publish failed"));
 
         if (!isBot) {

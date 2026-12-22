@@ -128,6 +128,24 @@ describe.skipIf(!TEST_DB)("pics de clics", () => {
         const ended = (await call("GET", "/api/click-spikes")).json().items[0];
         expect(ended.endedAt).toBe(new Date(now.getTime() + 2 * MIN).toISOString());
 
+        // Repères du graphique : pics actifs pendant la période, dans le périmètre choisi.
+        const during = async (from: number, to: number, extra = "") => {
+            const q = `from=${new Date(now.getTime() + from * MIN).toISOString()}&to=${new Date(now.getTime() + to * MIN).toISOString()}${extra}`;
+            return (await call("GET", `/api/click-spikes?${q}`)).json().items.length;
+        };
+        expect(await during(-60, -10)).toBe(0);
+        expect(await during(-60, 0)).toBe(1);
+        expect(await during(1, 60)).toBe(1);
+        expect(await during(3, 60)).toBe(0);
+        const folder = (await c.prisma.linkFolder.create({ data: { workspaceId, name: `F ${run}` } })).id;
+        const campaign = (await c.prisma.marketingCampaign.create({ data: { workspaceId, name: `C ${run}`, links: { create: { linkId: hot } } } })).id;
+        expect(await during(-60, 0, `&linkId=${hot}`)).toBe(1);
+        expect(await during(-60, 0, `&linkId=${quiet}`)).toBe(0);
+        expect(await during(-60, 0, `&campaignId=${campaign}`)).toBe(1);
+        expect(await during(-60, 0, `&folderId=${folder}`)).toBe(0);
+        expect(await c.repos.links.isInGroups(hot, { campaignId: campaign })).toBe(true);
+        expect(await c.repos.links.isInGroups(hot, { campaignId: campaign, folderId: folder })).toBe(false);
+
         const reviewed = await call("POST", `/api/click-spikes/${ended.id}/review`);
         expect(reviewed.statusCode).toBe(200);
         expect(reviewed.json().reviewedAt).toBeString();
