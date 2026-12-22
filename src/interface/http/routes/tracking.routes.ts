@@ -6,10 +6,10 @@ import { resolveLink } from "../../../application/links/resolveLink";
 import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
-import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse, TopLinkPageResponse } from "../responses";
+import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse, PlacesResponse, TopLinkPageResponse } from "../responses";
 import { DIMENSIONS, type AnalyticsFilters } from "../../../domain/analytics";
 import { resolveRange } from "../../../application/stats/GetLinkStats";
-import { BreakdownExportQuery, BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, StatsQuery, TopLinksQuery } from "../schemas";
+import { BreakdownExportQuery, BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, PlacesQuery, StatsQuery, TopLinksQuery } from "../schemas";
 
 const CSV_COLUMNS = [
     "id",
@@ -120,6 +120,19 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     .header("content-disposition", `attachment; filename="klio-${dimension}.csv"`)
                     .send(csvLine([dimension, "clicks"]) + rows.map((r) => csvLine([r.value, r.clicks])).join(""));
             },
+        );
+
+        app.get(
+            "/analytics/places",
+            {
+                schema: {
+                    tags: ["stats"],
+                    summary: "Where clicks come from, for a map: approximate position from the IP address",
+                    querystring: PlacesQuery,
+                    response: { 200: PlacesResponse },
+                },
+            },
+            async (req) => c.repos.analytics.places(analyticsScope(req.principal.workspaceId, req.query), statsRange(req.query), req.query.limit),
         );
 
         app.get(

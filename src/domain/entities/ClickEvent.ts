@@ -13,6 +13,9 @@ export type ClickEvent = {
     countryCode: string | null;
     city: string | null;
     region: string | null;
+    /** Position approximative (IP), arrondie à 0,1°. */
+    latitude: number | null;
+    longitude: number | null;
     timezone: string | null;
     asn: number | null;
     asOrg: string | null;

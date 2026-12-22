@@ -33,8 +33,17 @@ export class ProcessClickUseCase {
                 return null;
             });
             // Le pays déjà retenu (routage, CDN) reste celui du clic.
+            // Une position dans un autre pays que celui retenu serait fausse sur la carte.
+            const samePlace = found?.countryCode === click.countryCode;
             geo = found && click.countryCode
-                ? { ...found, country: click.country, countryCode: click.countryCode, city: click.city ?? found.city }
+                ? {
+                      ...found,
+                      country: click.country,
+                      countryCode: click.countryCode,
+                      city: click.city ?? found.city,
+                      latitude: click.latitude ?? (samePlace ? found.latitude : null),
+                      longitude: click.longitude ?? (samePlace ? found.longitude : null),
+                  }
                 : found;
         }
         const isBot = click.isBot || geo?.network === "hosting";

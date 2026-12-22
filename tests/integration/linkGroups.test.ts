@@ -240,6 +240,35 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect(await c.repos.analytics.breakdown(scope, range, "utmSource", 10)).toEqual([{ value: "unknown", clicks: 200 }]);
     });
 
+    it("carte : lieux, pays seul, clics non situés, agrégats sur une longue période", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/m", alias: `map-${run}` })).json();
+        const at = new Date(Date.now() - 2 * DAY);
+        const add = (n: number, extra: object) =>
+            c.prisma.clickEvent.createMany({ data: Array.from({ length: n }, () => ({ linkId: link.id, userAgent: "t", clickedAt: at, ...extra })) });
+        const lome = { country: "Togo", countryCode: "TG", city: "Lomé", latitude: 6.1, longitude: 1.2 };
+        await add(5, lome);
+        await add(3, { country: "France", countryCode: "FR", city: "Paris" });
+        await add(2, { country: "France", countryCode: "FR" });
+        await add(4, {});
+        await add(1, { ...lome, isBot: true });
+        const base = `/api/analytics/places?linkId=${link.id}`;
+        const togo = { ...lome, clicks: 5 };
+        const france = { country: "France", countryCode: "FR", city: null, latitude: null, longitude: null, clicks: 5 };
+        const expected = { places: expect.arrayContaining([togo, france]), located: 10, unlocated: 4, hasMore: false };
+
+        const recent = (await get(base)).json();
+        expect(recent).toEqual(expected);
+        expect(recent.places).toHaveLength(2);
+        expect((await get(`${base}&includeBots=true`)).json().located).toBe(11);
+        const filtered = (await get(`${base}&country=Togo`)).json();
+        expect(filtered).toEqual({ places: [togo], located: 5, unlocated: 0, hasMore: false });
+        expect((await get(`${base}&limit=1`)).json()).toMatchObject({ places: [{ clicks: 5 }], located: 10, unlocated: 4, hasMore: true });
+
+        await c.repos.analytics.rebuildDay(at);
+        const long = (await get(`${base}&from=${new Date(Date.now() - 90 * DAY).toISOString()}`)).json();
+        expect(long).toEqual(expected);
+    });
+
     it("filtres cumulés, comparaison à la période précédente, export CSV", async () => {
         const link = (await post("/api/links", { targetUrl: "https://example.com/f", alias: `filt-${run}` })).json();
         const now = Date.now();

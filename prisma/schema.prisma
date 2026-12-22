@@ -363,6 +363,9 @@ model ClickEvent {
   city           String?
   /// Région / état (subdivision ISO).
   region         String?
+  /// Position approximative déduite de l'IP, arrondie à 0,1° (environ 11 km).
+  latitude       Float?
+  longitude      Float?
   /// Fuseau horaire IANA déduit de l'IP (heure locale du clic).
   timezone       String?
   /// Système autonome du réseau d'origine (FAI, entreprise, hébergeur).

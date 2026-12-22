@@ -423,6 +423,24 @@ export const TopLinkPageResponse = z.object({
     hasMore: z.boolean(),
 });
 
+/** Lieux des clics : position approximative (IP), ou pays seul sans coordonnées. */
+export const PlacesResponse = z.object({
+    places: z.array(
+        z.object({
+            countryCode: z.string().nullable(),
+            country: z.string().nullable(),
+            city: z.string().nullable(),
+            /** Rounded to 0.1 degree; null when only the country is known. */
+            latitude: z.number().nullable(),
+            longitude: z.number().nullable(),
+            clicks: z.number(),
+        }),
+    ),
+    located: z.number(),
+    unlocated: z.number(),
+    hasMore: z.boolean(),
+});
+
 export const OverviewResponse = z.object({
     range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) }),
     summary: LinkStatsResponse.shape.summary,

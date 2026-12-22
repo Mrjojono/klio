@@ -49,7 +49,8 @@ function edgeGeo(code: string | null | undefined): GeoData | null {
     } catch {
         return null;
     }
-    return { country, countryCode: code, city: null };
+    // Le CDN ne donne que le pays : ni ville ni position.
+    return { country, countryCode: code, city: null, latitude: null, longitude: null };
 }
 
 export type RedirectOutcome =
@@ -226,6 +227,8 @@ export class ResolveRedirectUseCase {
             countryCode: geo?.countryCode ?? null,
             city: geo?.city ?? null,
             region: geo?.region ?? null,
+            latitude: geo?.latitude ?? null,
+            longitude: geo?.longitude ?? null,
             timezone: geo?.timezone ?? null,
             asn: geo?.asn ?? null,
             asOrg: geo?.asOrg ?? null,

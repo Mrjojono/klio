@@ -78,6 +78,9 @@ export type GeoData = {
     countryCode: string | null;
     city: string | null;
     region?: string | null;
+    /** Arrondies à 0,1° par le fournisseur (`coordinates()`). */
+    latitude?: number | null;
+    longitude?: number | null;
     timezone?: string | null;
     asn?: number | null;
     asOrg?: string | null;

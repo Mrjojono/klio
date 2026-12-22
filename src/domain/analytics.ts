@@ -19,6 +19,23 @@ export const DIMENSIONS = [
     "utmCampaign",
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
+/** Lieu sur la carte. Sans coordonnées : pays seul (clic ancien, ou ville inconnue). */
+export type ClickPlace = {
+    countryCode: string | null;
+    country: string | null;
+    city: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    clicks: number;
+};
+export type ClickPlaces = {
+    places: ClickPlace[];
+    /** Clics situés au moins au pays, y compris ceux des lieux au-delà de la limite. */
+    located: number;
+    unlocated: number;
+    hasMore: boolean;
+};
+
 /** Une valeur par dimension, cumulées (ET). « unknown » : donnée absente. */
 export type AnalyticsFilters = Partial<Record<Dimension, string>>;
 
@@ -53,6 +70,8 @@ export interface IClickAnalytics {
     breakdown(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset?: number): Promise<BreakdownRow[]>;
     /** Premières valeurs de plusieurs dimensions, en une seule lecture des clics. */
     breakdowns<D extends Dimension>(scope: AnalyticsScope, range: AnalyticsRange, dimensions: readonly D[], limit: number): Promise<Record<D, BreakdownRow[]>>;
+    /** Lieux des clics, les plus cliqués d'abord. */
+    places(scope: AnalyticsScope, range: AnalyticsRange, limit: number): Promise<ClickPlaces>;
     /** Ne tient pas compte de `scope.filters`. */
     conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]>;
     topLinks(scope: AnalyticsScope, range: AnalyticsRange, limit: number, offset?: number): Promise<TopLinkRow[]>;

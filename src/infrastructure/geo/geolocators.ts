@@ -14,6 +14,16 @@ export function isPublicIp(ip: string): boolean {
     }
 }
 
+/**
+ * Position arrondie à 0,1° (environ 11 km) : une IP ne situe pas mieux qu'une ville,
+ * et Klio ne garde pas plus précis que nécessaire.
+ */
+export function coordinates(latitude: number | undefined, longitude: number | undefined) {
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return { latitude: null, longitude: null };
+    const round = (n: number) => Math.round(n * 10) / 10 + 0; // + 0 : pas de -0
+    return { latitude: round(latitude!), longitude: round(longitude!) };
+}
+
 export class NoopGeoLocator implements IGeoLocator {
     async lookup(): Promise<GeoData | null> {
         return null;
@@ -55,6 +65,7 @@ export class MaxMindGeoLocator implements IGeoLocator {
             countryCode: res?.country?.iso_code ?? null,
             city: res?.city?.names.en ?? null,
             region: res?.subdivisions?.[0]?.names.en ?? null,
+            ...coordinates(res?.location?.latitude, res?.location?.longitude),
             timezone: res?.location?.time_zone ?? null,
             asn: as?.autonomous_system_number ?? null,
             asOrg,
@@ -75,6 +86,8 @@ type IpApiResponse = {
     countryCode?: string;
     regionName?: string;
     city?: string;
+    lat?: number;
+    lon?: number;
     timezone?: string;
     as?: string;
     asname?: string;
@@ -85,7 +98,7 @@ type IpApiResponse = {
     hosting?: boolean;
 };
 
-const IP_API_FIELDS = "status,message,query,country,countryCode,regionName,city,timezone,as,asname,org,isp,mobile,proxy,hosting";
+const IP_API_FIELDS = "status,message,query,country,countryCode,regionName,city,lat,lon,timezone,as,asname,org,isp,mobile,proxy,hosting";
 
 function ipApiNetwork(data: IpApiResponse): NetworkType | null {
     if (data.hosting) return "hosting";
@@ -114,6 +127,7 @@ export class IpApiGeoLocator implements IGeoLocator {
             countryCode: data.countryCode ?? null,
             city: data.city ?? null,
             region: data.regionName ?? null,
+            ...coordinates(data.lat, data.lon),
             timezone: data.timezone ?? null,
             asn,
             asOrg: data.org || data.isp || data.asname || null,

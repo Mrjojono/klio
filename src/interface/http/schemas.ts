@@ -141,6 +141,9 @@ export const BreakdownQuery = OverviewQuery.omit({ interval: true, limit: true }
     offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
+/** Lieux des clics pour la carte. */
+export const PlacesQuery = OverviewQuery.omit({ interval: true, limit: true }).extend({ limit: Limit(1000, 500) });
+
 /** Même répartition en fichier : les 10 000 premières valeurs. */
 export const BreakdownExportQuery = BreakdownQuery.omit({ limit: true, offset: true });
 

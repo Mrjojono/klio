@@ -5,6 +5,7 @@ import {
     type AnalyticsScope,
     type AnalyticsSummary,
     type BreakdownRow,
+    type ClickPlaces,
     type ConversionTotals,
     type Dimension,
     type IClickAnalytics,
@@ -32,6 +33,16 @@ const COLUMNS: Record<Dimension, string> = {
     utmMedium: "utmMedium",
     utmCampaign: "utmCampaign",
 };
+
+/**
+ * Lieu d'un clic en une seule valeur (JSON), pour l'agréger comme une dimension :
+ * [code pays, pays, latitude, longitude, ville], ou [code pays, pays] sans position.
+ */
+const PLACE = Prisma.raw(`CASE
+    WHEN "latitude" IS NOT NULL AND "longitude" IS NOT NULL THEN jsonb_build_array("countryCode", "country", "latitude", "longitude", "city")::text
+    WHEN "countryCode" IS NOT NULL THEN jsonb_build_array("countryCode", "country")::text
+END`);
+type PlaceValue = [string | null, string | null, number?, number?, (string | null)?];
 
 const DAY_MS = 86_400_000;
 
@@ -239,6 +250,31 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
             ) r WHERE rank <= ${limit} ORDER BY dimension, rank`;
     }
 
+    async places(scope: AnalyticsScope, range: AnalyticsRange, limit: number): Promise<ClickPlaces> {
+        const counts = this.useRollups(scope, range)
+            ? Prisma.sql`
+                SELECT "value", SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks
+                FROM "ClickDailyDimension" WHERE ${this.days(scope, range)} AND "dimension" = 'place' GROUP BY 1`
+            : Prisma.sql`
+                SELECT COALESCE(${PLACE}, 'unknown') AS value, COUNT(*)::int AS clicks
+                FROM "ClickEvent" WHERE ${this.events(scope, range)} GROUP BY 1`;
+        // « unknown » passe en premier : il ne prend la place d'aucun lieu.
+        const rows = await this.prisma.$queryRaw<{ value: string; clicks: number; total: number }[]>`
+            SELECT "value", clicks, (SUM(clicks) OVER ())::int AS total FROM (${counts}) c
+            WHERE clicks > 0 ORDER BY ("value" = 'unknown') DESC, clicks DESC, "value" LIMIT ${limit + 2}`;
+        const unlocated = rows[0]?.value === "unknown" ? rows[0].clicks : 0;
+        const known = rows.filter((r) => r.value !== "unknown");
+        return {
+            places: known.slice(0, limit).map(({ value, clicks }) => {
+                const [countryCode, country, latitude = null, longitude = null, city = null] = JSON.parse(value) as PlaceValue;
+                return { countryCode, country, city, latitude, longitude, clicks };
+            }),
+            located: (rows[0]?.total ?? 0) - unlocated,
+            unlocated,
+            hasMore: known.length > limit,
+        };
+    }
+
     async conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]> {
         // Les conversions sont peu nombreuses : toujours lues directement.
         return this.prisma.$queryRaw<ConversionTotals[]>`
@@ -293,7 +329,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
         const start = utcDay(day);
         const end = new Date(start.getTime() + DAY_MS);
         const dims = Prisma.join(
-            DIMENSIONS.map((d) => Prisma.sql`(${d}, c.${Prisma.raw(`"${COLUMNS[d]}"`)})`),
+            [...DIMENSIONS.map((d) => Prisma.sql`(${d}, c.${Prisma.raw(`"${COLUMNS[d]}"`)})`), Prisma.sql`('place', ${PLACE})`],
             ", ",
         );
         await this.prisma.$transaction([
