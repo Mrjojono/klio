@@ -269,6 +269,52 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect(long).toEqual(expected);
     });
 
+    it("conversions par source : ventes, montants par devise, filtres, longue période", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/c", alias: `conv-${run}` })).json();
+        const at = new Date(Date.now() - 2 * DAY);
+        const add = async (n: number, extra: object) => {
+            const ids = Array.from({ length: n }, () => crypto.randomUUID());
+            await c.prisma.clickEvent.createMany({ data: ids.map((id) => ({ id, linkId: link.id, userAgent: "t", clickedAt: at, ...extra })) });
+            return ids;
+        };
+        const news = await add(4, { refererHost: "news.example", device: "mobile" });
+        const direct = await add(6, { device: "desktop" });
+        const bot = await add(1, { refererHost: "news.example", isBot: true });
+        await add(5, { refererHost: "quiet.example" });
+        const convert = async (clickId: string, body: object) => expect((await post("/api/track/conversion", { clickId, ...body })).statusCode).toBe(201);
+        await convert(news[0]!, { type: "SALE", amount: 2_000_000_000, currency: "EUR" });
+        await convert(news[1]!, { type: "SALE", amount: 2_000_000_000, currency: "EUR" });
+        await convert(bot[0]!, { type: "SALE", amount: 500, currency: "USD" });
+        await convert(news[2]!, { type: "LEAD", amount: 999, currency: "EUR" });
+        await convert(direct[0]!, { type: "LEAD" });
+        await convert(direct[1]!, { type: "CUSTOM", name: "demo" });
+
+        const base = `/api/analytics/conversions?linkId=${link.id}&dimension=refererHost`;
+        // Au-delà d'un entier 32 bits ; un prospect n'est pas du chiffre d'affaires.
+        const revenue = [{ currency: "EUR", amount: 4_000_000_000 }, { currency: "USD", amount: 500 }];
+        const expected = {
+            dimension: "refererHost",
+            totals: { leads: 2, sales: 3, custom: 1, revenue },
+            items: [
+                { value: "news.example", clicks: 4, leads: 1, sales: 3, custom: 0, revenue },
+                { value: "unknown", clicks: 6, leads: 1, sales: 0, custom: 1, revenue: [] },
+            ],
+            hasMore: false,
+        };
+        const recent = (await get(base)).json();
+        expect(recent).toEqual(expected);
+        const filtered = (await get(`${base}&device=desktop`)).json();
+        expect(filtered).toMatchObject({ totals: { leads: 1, sales: 0, revenue: [] }, items: [{ value: "unknown", clicks: 6 }] });
+        const second = (await get(`${base}&limit=1&offset=1`)).json();
+        expect(second).toMatchObject({ totals: { sales: 3 }, items: [{ value: "unknown" }], hasMore: false });
+        expect((await get(`${base}&limit=1`)).json().hasMore).toBe(true);
+        expect((await get(`/api/links/conv-${run}/stats`)).json().conversions).toMatchObject({ leads: 2, sales: 3 });
+
+        await c.repos.analytics.rebuildDay(at);
+        const long = (await get(`${base}&from=${new Date(Date.now() - 90 * DAY).toISOString()}`)).json();
+        expect(long).toEqual(expected);
+    });
+
     it("filtres cumulés, comparaison à la période précédente, export CSV", async () => {
         const link = (await post("/api/links", { targetUrl: "https://example.com/f", alias: `filt-${run}` })).json();
         const now = Date.now();

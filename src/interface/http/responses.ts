@@ -412,6 +412,22 @@ export const MarketingCampaignCompareResponse = z.object({
     items: z.array(z.object({ campaign: MarketingCampaignResponse, summary: Summary, timeseries: Series, conversions: CampaignConversions })),
 });
 
+const Money = z.object({ currency: z.string().nullable(), amount: z.number().describe("In minor units (cents)") });
+const ConversionCounts = z.object({
+    leads: z.number(),
+    sales: z.number(),
+    custom: z.number(),
+    /** Sales only, one entry per currency. */
+    revenue: z.array(Money),
+});
+export const ConversionsByResponse = z.object({
+    dimension: z.enum(DIMENSIONS),
+    totals: ConversionCounts,
+    /** `clicks`: clicks of the same period. A conversion may come from an earlier click. */
+    items: z.array(ConversionCounts.extend({ value: z.string(), clicks: z.number() })),
+    hasMore: z.boolean(),
+});
+
 export const BreakdownPageResponse = z.object({
     dimension: z.enum(DIMENSIONS),
     items: z.array(z.object({ value: z.string(), clicks: z.number() })),
