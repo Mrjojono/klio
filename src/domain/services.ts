@@ -140,6 +140,8 @@ export type ClickRealtimeEvent = {
     workspaceId: string;
     linkId: string;
     code: string;
+    /** Position approchée du clic, pour la carte en direct. */
+    position: { latitude: number; longitude: number } | null;
     click: Record<string, unknown>;
 };
 

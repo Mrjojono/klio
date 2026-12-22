@@ -5,6 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { loadEnv } from "../../src/config/env";
 import { createContainer, type Container } from "../../src/container";
+import { CLICKS_CHANNEL } from "../../src/application/clicks/ProcessClick";
 import { LinkStatus } from "../../src/domain/entities/Link";
 import { buildApp } from "../../src/interface/http/app";
 import { RecordingJobs } from "../helpers/fakes";
@@ -365,5 +366,39 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect(csv.body.split("\n")[0]).toBe("utmCampaign,clicks");
         // Pas de formule exécutable dans un tableur.
         expect(csv.body).not.toMatch(/^=winter/m);
+    });
+
+    it("clics en direct : le flux suit les filtres de la page, campagne comprise", async () => {
+        const inside = (await post("/api/links", { targetUrl: "https://example.com/a", alias: `live-in-${run}` })).json();
+        const outside = (await post("/api/links", { targetUrl: "https://example.com/b", alias: `live-out-${run}` })).json();
+        const { workspaceId } = await c.prisma.link.findUniqueOrThrow({ where: { id: inside.id } });
+        const campaign = await c.prisma.marketingCampaign.create({ data: { workspaceId, name: `Live ${run}`, links: { create: { linkId: inside.id } } } });
+
+        const base = await app.listen({ port: 0, host: "127.0.0.1" });
+        const stop = new AbortController();
+        const res = await fetch(`${base}/api/events?campaignId=${campaign.id}&country=Togo&includeBots=false`, { headers: auth, signal: stop.signal });
+        expect(res.headers.get("content-type")).toContain("text/event-stream");
+        const position = { latitude: 6.1, longitude: 1.2 };
+        const publish = (linkId: string, id: string, click: object) =>
+            c.eventBus.publish(CLICKS_CHANNEL, { type: "click", workspaceId, linkId, code: "x", position, click: { id, isBot: false, country: "Togo", ...click } });
+
+        const reader = res.body!.getReader();
+        const decoder = new TextDecoder();
+        let text = "";
+        // Les clics à écarter partent en premier ; on lit jusqu'à celui qui doit arriver.
+        await Bun.sleep(200);
+        await publish(outside.id, "other-link", {});
+        await publish(inside.id, "other-country", { country: "France" });
+        await publish(inside.id, "robot", { isBot: true });
+        await publish(inside.id, "expected", {});
+        while (!text.includes("expected")) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            text += decoder.decode(value, { stream: true });
+        }
+        await Bun.sleep(200);
+        stop.abort();
+        const received = text.split("\n").filter((l) => l.startsWith("data: ")).map((l) => JSON.parse(l.slice(6)));
+        expect(received).toMatchObject([{ linkId: inside.id, position, click: { id: "expected" } }]);
     });
 });

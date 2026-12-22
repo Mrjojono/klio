@@ -10,7 +10,7 @@ import {
 } from "../../domain/clickSpikes";
 import type { Link } from "../../domain/entities/Link";
 import { ForbiddenError, NotFoundError } from "../../domain/errors";
-import type { IAccountRepository, IClickSpikeRepository, ILinkRepository, Page, PageQuery } from "../../domain/repositories";
+import type { ClickSpikeQuery, IAccountRepository, IClickSpikeRepository, ILinkRepository, Page } from "../../domain/repositories";
 import type { IMailer, Logger } from "../../domain/services";
 import type { AuditLog } from "../audit/AuditLog";
 import type { SecurityAlerts } from "../security/SecurityAlerts";
@@ -144,7 +144,7 @@ export class ClickSpikeAdmin {
         private readonly audit: AuditLog,
     ) {}
 
-    list(p: Principal, query: PageQuery & { status?: "open" | "reviewed" }): Promise<Page<ClickSpikeView>> {
+    list(p: Principal, query: Omit<ClickSpikeQuery, "workspaceId">): Promise<Page<ClickSpikeView>> {
         return this.spikes.list({ ...query, workspaceId: p.workspaceId });
     }
 

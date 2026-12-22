@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { csvCell, csvLine } from "../csv";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { CLICKS_CHANNEL } from "../../../application/clicks/ProcessClick";
+import { matchesLive } from "../../../application/clicks/liveFilter";
 import { resolveLink } from "../../../application/links/resolveLink";
 import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
@@ -276,8 +277,9 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req, reply) => {
-                const workspaceId = req.principal.workspaceId;
-                const linkId = req.query.link ? (await resolveLink(c.repos.links, req.query.link, req.principal)).id : null;
+                const { link, includeBots } = req.query;
+                const { folderId, campaignId, ...scope } = analyticsScope(req.principal.workspaceId, req.query);
+                const linkId = link ? (await resolveLink(c.repos.links, link, req.principal)).id : scope.linkId;
 
                 reply.hijack();
                 const res = reply.raw;
@@ -290,9 +292,13 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 res.write("retry: 3000\n\n");
 
                 const unsubscribe = await c.eventBus.subscribe(CLICKS_CHANNEL, (event) => {
-                    if (event.workspaceId !== workspaceId) return;
-                    if (linkId && event.linkId !== linkId) return;
-                    res.write(`event: click\ndata: ${JSON.stringify(event)}\n\n`);
+                    if (!matchesLive(event, { ...scope, linkId, includeBots })) return;
+                    const send = () => void (res.destroyed || res.write(`event: click\ndata: ${JSON.stringify(event)}\n\n`));
+                    if (!folderId && !campaignId) return send();
+                    c.repos.links
+                        .isInGroups(event.linkId, { folderId, campaignId })
+                        .then((inside) => inside && send())
+                        .catch((err) => req.log.warn({ err }, "live click filter failed"));
                 });
                 const heartbeat = setInterval(() => res.write(": ping\n\n"), 25_000);
 

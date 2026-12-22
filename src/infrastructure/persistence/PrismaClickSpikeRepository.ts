@@ -1,6 +1,6 @@
 import { type ClickAlertSettings as SettingsRow, type PrismaClient } from "@prisma/client";
 import type { ClickAlertSettings, ClickSpike, ClickSpikeView, SpikeCandidate } from "../../domain/clickSpikes";
-import type { IClickSpikeRepository, NewClickSpike, Page, PageQuery, SpikeOrigins } from "../../domain/repositories";
+import type { ClickSpikeQuery, IClickSpikeRepository, NewClickSpike, Page, SpikeOrigins } from "../../domain/repositories";
 import { isUniqueViolation, paginate } from "./mappers";
 
 const DAY_MS = 86_400_000;
@@ -88,10 +88,17 @@ export class PrismaClickSpikeRepository implements IClickSpikeRepository {
             WHERE "openLinkId" IS NOT NULL AND "lastSeenAt" < ${before}`;
     }
 
-    async list(query: PageQuery & { workspaceId: string; status?: "open" | "reviewed" }): Promise<Page<ClickSpikeView>> {
+    async list(query: ClickSpikeQuery): Promise<Page<ClickSpikeView>> {
         const rows = await this.prisma.clickSpike.findMany({
             where: {
                 workspaceId: query.workspaceId,
+                linkId: query.linkId,
+                link:
+                    query.folderId || query.campaignId
+                        ? { folderId: query.folderId, campaigns: query.campaignId ? { some: { campaignId: query.campaignId } } : undefined }
+                        : undefined,
+                startedAt: query.to ? { lt: query.to } : undefined,
+                lastSeenAt: query.from ? { gte: query.from } : undefined,
                 ...(query.status ? { reviewedAt: query.status === "open" ? null : { not: null } } : {}),
             },
             orderBy: [{ startedAt: "desc" }, { id: "desc" }],

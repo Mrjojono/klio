@@ -198,7 +198,14 @@ export const VerifyBody = z.object({
 
 export const ReportQuery = z.object({ limit: Limit(5_000, 1_000), cursor: z.string().optional() });
 
-export const EventsQuery = z.object({ link: z.string().optional().describe("id or code: filter on one link") });
+export const EventsQuery = z.object({
+    link: z.string().optional().describe("id or code: filter on one link"),
+    ...DimensionFilters.shape,
+    linkId: z.uuid().optional(),
+    folderId: z.uuid().optional(),
+    campaignId: z.uuid().optional(),
+    includeBots: z.stringbool().default(true),
+});
 
 // --- Sécurité ----------------------------------------------------------------------
 
@@ -295,7 +302,14 @@ export const CampaignLinksBody = z.object({
     remove: z.array(z.string().min(1).max(64)).max(500).optional(),
 });
 
-export const ClickSpikesQuery = PageQuery.extend({ status: z.enum(["open", "reviewed"]).optional() });
+export const ClickSpikesQuery = PageQuery.extend({
+    status: z.enum(["open", "reviewed"]).optional(),
+    from: IsoDate.optional().describe("Only spikes still active at or after this date"),
+    to: IsoDate.optional().describe("Only spikes that started before this date"),
+    linkId: z.uuid().optional(),
+    folderId: z.uuid().optional(),
+    campaignId: z.uuid().optional(),
+});
 export const ClickAlertSettingsBody = z.object({
     enabled: z.boolean(),
     /** Alerte à partir de N fois le trafic habituel du lien… */
