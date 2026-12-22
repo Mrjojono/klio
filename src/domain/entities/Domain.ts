@@ -8,6 +8,8 @@ export type CustomDomain = {
     lastCheckedAt: Date | null;
     lastError: string | null;
     rootRedirectUrl: string | null;
+    hostingStatus: string | null;
+    hostingError: string | null;
     createdAt: Date;
 };
 

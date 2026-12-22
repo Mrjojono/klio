@@ -36,6 +36,9 @@ export type PolicyOutcome = { verdict: Verdict; score: number; signals: Signal[]
 
 const SOURCE = "policy";
 
+/** Indices tirés des listes de marques, mots et extensions (règles de détection). */
+const BRAND_CODES = new Set(["brand_impersonation", "phishing_words", "risky_tld"]);
+
 /** `host` est `domain` ou l'un de ses sous-domaines. */
 export function matchesDomain(host: string, domain: string): boolean {
     const h = host.toLowerCase().replace(/\.$/, "");
@@ -52,9 +55,28 @@ function hostsOf(facts: ScanFacts): string[] {
  * Applique la politique d'un workspace à une analyse globale. Pur, sans réseau :
  * l'analyse est partagée (cache), seules les listes du workspace changent le verdict.
  */
-export function applyPolicy(facts: ScanFacts, policy: SecurityPolicy, thresholds: RiskThresholds, rules: DetectionRules): PolicyOutcome {
+export function applyPolicy(
+    facts: ScanFacts,
+    policy: SecurityPolicy,
+    thresholds: RiskThresholds,
+    rules: DetectionRules,
+    options: { recheckBrands?: boolean } = {},
+): PolicyOutcome {
     const hosts = hostsOf(facts);
-    let signals = [...facts.signals];
+    // Poids en vigueur (communs ou du workspace), même pour une analyse mise en cache avant
+    // une modification. Les preuves directes (flux, listes noires) gardent leur poids.
+    let signals = facts.signals.map((s) => {
+        const weight = s.critical ? undefined : (rules.scores as Record<string, number>)[s.code];
+        return weight === undefined ? s : { ...s, score: weight };
+    });
+
+    // Marques, mots ou extensions propres au workspace : on refait ces indices avec ses règles.
+    if (options.recheckBrands) {
+        signals = signals.filter((s) => !(s.source === "heuristics" && BRAND_CODES.has(s.code)));
+        for (const host of hosts) {
+            signals.push(...analyzeHost(host, [], rules).filter((s) => BRAND_CODES.has(s.code)));
+        }
+    }
 
     const blocked = hosts.find((h) => policy.blocklist.some((d) => matchesDomain(h, d)));
     if (blocked) {

@@ -19,8 +19,8 @@ import type { AuditLog } from "../audit/AuditLog";
 export type ScanConfig = {
     ownHost: string;
     protectedDomains: string[];
-    /** Listes, poids et seuils des heuristiques (ADR-009). */
-    rules: DetectionRules;
+    /** Règles communes en vigueur (ADR-010) : relues à chaque analyse, modifiables à chaud. */
+    rules: () => DetectionRules;
     allowlist: string[];
     blocklist: string[];
     thresholds: RiskThresholds;
@@ -194,7 +194,7 @@ export class UrlScanner implements UrlAssessor {
         if (this.config.resolveRedirects === "always") return true;
         if (this.config.resolveRedirects === "never") return false;
         const host = hostOfUrl(url);
-        return host != null && isShortenerHost(host, this.config.rules.shorteners);
+        return host != null && isShortenerHost(host, this.config.rules().shorteners);
     }
 
     private async collectSignals(urls: string[], deadline: Deadline, chain: RedirectChain): Promise<Signal[]> {
@@ -226,7 +226,7 @@ export class UrlScanner implements UrlAssessor {
             for (const domain of domains) {
                 ageChecks.push(
                     deadline.run("domain_age", () => this.domainAge!.registeredAt(domain), null, this.logger).then((at) =>
-                        ageSignal(domain, at, this.config.rules),
+                        ageSignal(domain, at, this.config.rules()),
                     ),
                 );
             }
@@ -234,10 +234,10 @@ export class UrlScanner implements UrlAssessor {
 
         for (const url of urls) {
             const host = hostOfUrl(url);
-            if (host && !trusted(host)) signals.push(...analyzeUrl(url, this.config.protectedDomains, this.config.rules));
+            if (host && !trusted(host)) signals.push(...analyzeUrl(url, this.config.protectedDomains, this.config.rules()));
         }
 
-        const { scores, limits, shorteners } = this.config.rules;
+        const { scores, limits, shorteners } = this.config.rules();
         if (chain.hops.length > limits.longRedirectChainHops) {
             signals.push({
                 source: "redirects",

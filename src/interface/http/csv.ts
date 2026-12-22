@@ -1,0 +1,9 @@
+/** Cellule CSV : échappement, et neutralisation des formules (injection dans Excel/Sheets). */
+export function csvCell(value: unknown): string {
+    if (value === null || value === undefined) return "";
+    const s = value instanceof Date ? value.toISOString() : Array.isArray(value) ? value.join("|") : String(value);
+    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+export const csvLine = (values: unknown[]) => `${values.map(csvCell).join(",")}\n`;

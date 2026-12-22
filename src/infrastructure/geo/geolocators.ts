@@ -32,10 +32,11 @@ export class MaxMindGeoLocator implements IGeoLocator {
     private constructor(
         private readonly city: Reader<CityResponse>,
         private readonly asn: Reader<AsnResponse> | null,
-        private readonly networks: DetectionRules["networks"],
+        /** Fragments d'opérateurs en vigueur (règles de détection, modifiables à chaud). */
+        private readonly networks: () => DetectionRules["networks"],
     ) {}
 
-    static async open(cityPath: string, asnPath: string | undefined, networks: DetectionRules["networks"]): Promise<MaxMindGeoLocator> {
+    static async open(cityPath: string, asnPath: string | undefined, networks: () => DetectionRules["networks"]): Promise<MaxMindGeoLocator> {
         const [city, asn] = await Promise.all([
             maxmind.open<CityResponse>(cityPath),
             asnPath ? maxmind.open<AsnResponse>(asnPath) : Promise.resolve(null),
@@ -57,7 +58,7 @@ export class MaxMindGeoLocator implements IGeoLocator {
             timezone: res?.location?.time_zone ?? null,
             asn: as?.autonomous_system_number ?? null,
             asOrg,
-            network: asOrg ? networkFromOrg(asOrg, this.networks) : null,
+            network: asOrg ? networkFromOrg(asOrg, this.networks()) : null,
         };
     }
 

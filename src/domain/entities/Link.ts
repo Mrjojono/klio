@@ -28,6 +28,8 @@ export type LinkProps = {
     securityMode: SecurityMode | null;
     /** Domaine personnalisé vérifié (ADR-008) ; null : hôte principal de Klio. */
     domainHost: string | null;
+    /** Dossier de classement ; null : non classé. */
+    folderId: string | null;
     expiresAt: Date | null;
     maxClicks: number | null;
     clickCount: number;
@@ -62,6 +64,7 @@ export class Link {
     readonly publicStats: boolean;
     readonly securityMode: SecurityMode | null;
     readonly domainHost: string | null;
+    readonly folderId: string | null;
     readonly expiresAt: Date | null;
     readonly maxClicks: number | null;
     readonly clickCount: number;
@@ -90,6 +93,7 @@ export class Link {
         this.publicStats = props.publicStats;
         this.securityMode = props.securityMode;
         this.domainHost = props.domainHost;
+        this.folderId = props.folderId;
         this.expiresAt = props.expiresAt;
         this.maxClicks = props.maxClicks;
         this.clickCount = props.clickCount;

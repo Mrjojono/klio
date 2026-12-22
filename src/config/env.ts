@@ -88,8 +88,13 @@ const EnvSchema = z.object({
     SCAN_ALLOWLIST: csv.default([]),
     /** Domaines toujours bloqués. */
     SCAN_BLOCKLIST: csv.default([]),
-    /** Données de détection (marques, mots, extensions, poids…) : fichier JSON, voir config/detection.json. */
-    DETECTION_RULES_FILE: z.string().default("config/detection.json"),
+    /** Au-delà de ce nombre de jours, les statistiques se lisent dans les agrégats quotidiens. */
+    /** HTTPS des domaines personnalisés sur Render : clé d'API (secret) ; le service est posé par Render. */
+    RENDER_API_KEY: z.string().min(1).optional(),
+    RENDER_SERVICE_ID: z.string().min(1).optional(),
+    ANALYTICS_ROLLUP_AFTER_DAYS: z.coerce.number().int().min(1).max(365).default(31),
+    /** Fréquence de recalcul des agrégats du jour et de la veille (worker). */
+    ANALYTICS_ROLLUP_MINUTES: z.coerce.number().int().min(1).max(1440).default(10),
     RISK_WARN_SCORE: z.coerce.number().int().min(1).max(100).default(30),
     RISK_BLOCK_SCORE: z.coerce.number().int().min(1).max(100).default(70),
     /** Analyse de la destination au moment du clic. */

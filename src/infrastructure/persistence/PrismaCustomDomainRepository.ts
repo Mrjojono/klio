@@ -51,6 +51,10 @@ export class PrismaCustomDomainRepository implements ICustomDomainRepository {
         });
     }
 
+    recordHosting(id: string, state: { hostingStatus: string | null; hostingError: string | null }) {
+        return this.prisma.domain.update({ where: { id }, data: state });
+    }
+
     update(id: string, patch: { rootRedirectUrl?: string | null }) {
         return this.prisma.domain.update({ where: { id }, data: patch });
     }

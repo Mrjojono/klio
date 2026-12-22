@@ -92,8 +92,15 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 |---|---|---|
 | `GET` `POST` | `/api/auth/session` · `/api/auth/login` · `/api/auth/logout` | Session de la console web (cookie `httpOnly`, `SameSite=Strict`) |
 | `POST` | `/api/links` · `/api/links/bulk` | Créer un ou plusieurs liens |
-| `GET` | `/api/links?status=&tag=&q=&cursor=` | Lister (pagination par curseur) |
-| `GET` `PATCH` `DELETE` | `/api/links/:ref` | Lire, modifier (`null` efface un champ), supprimer |
+| `GET` | `/api/links?status=&tag=&q=&folderId=&campaignId=&cursor=` | Lister (pagination par curseur ; `folderId=none` : hors dossier) |
+| `GET` | `/api/links/export.csv?…` | Export CSV des liens (mêmes filtres), réimportable par la console |
+| `GET` `PATCH` `DELETE` | `/api/links/:ref` | Lire, modifier (`null` efface un champ), supprimer. Chaque changement va à l'historique (`/api/audit?subjectId=<id du lien>`) |
+| `GET` `POST` `PATCH` `DELETE` | `/api/folders` · `/api/folders/:id` | Dossiers (un lien dans un dossier au plus : `folderId`) |
+| `GET` `POST` `PATCH` `DELETE` | `/api/marketing-campaigns` · `/:id` | Campagnes marketing (un lien peut être dans plusieurs) |
+| `POST` | `/api/marketing-campaigns/:id/links` | Ajouter ou retirer des liens `{ add, remove }` (ids ou codes, 500 au plus) |
+| `GET` | `/api/marketing-campaigns/:id/stats` · `/api/marketing-campaigns/compare?ids=a,b` | Résultats d'une campagne · comparaison de 2 à 5 campagnes |
+| `GET` | `/api/overview?from=&to=&folderId=&campaignId=` | Vue d'ensemble (agrégats quotidiens au-delà de 31 jours) |
+| `GET` | `/api/analytics/breakdown?dimension=&limit=&offset=` · `/api/analytics/top-links` | Répartition complète d'une dimension, liens classés : paginés |
 | `GET` | `/api/links/:ref/stats?from=&to=&interval=&includeBots=` | Statistiques |
 | `GET` | `/api/links/:ref/clicks` · `/clicks.csv` | Journal des clics, export CSV |
 | `GET` | `/api/events?link=` | Flux SSE en direct |
@@ -158,7 +165,9 @@ Comportement par hôte :
 - Les liens restent joignables sur l'hôte principal.
 - Les codes restent uniques sur toute la plateforme.
 
-**HTTPS** : Klio ne gère pas les certificats. Avec Caddy, le TLS à la demande interroge Klio avant d'émettre un certificat :
+**HTTPS sur Render** : avec `RENDER_API_KEY` (clé d'API Render, secret ; Render → Account settings → API keys), Klio ajoute chaque domaine vérifié au service web (`RENDER_SERVICE_ID`, posé par Render), qui émet et renouvelle le certificat. Le domaine est retiré quand sa preuve TXT disparaît ou qu'il est supprimé. L'état (`https.status` : `attached`, `pending`, `error`) est dans la réponse et dans la console. L'offre Hobby inclut 2 domaines ; au-delà, Render demande un moyen de paiement et le refus s'affiche sur le domaine.
+
+**HTTPS par un proxy** (sans `RENDER_API_KEY`) : avec Caddy, le TLS à la demande interroge Klio avant d'émettre un certificat :
 
 ```
 { on_demand_tls { ask http://127.0.0.1:3000/.well-known/klio/domain-check } }
@@ -202,6 +211,14 @@ curl -X POST http://127.0.0.1:3000/api/track/conversion -H 'content-type: applic
 ```
 
 `externalId` rend l'appel idempotent. Les stats donnent alors leads, ventes, montants et taux de conversion.
+
+## Analytics sur de longues périodes
+
+Une période de plus de `ANALYTICS_ROLLUP_AFTER_DAYS` jours (31 par défaut) se lit dans des agrégats quotidiens (`ClickDaily`, `ClickDailyDimension`) plutôt que dans chaque clic. Les workers les recalculent toutes les `ANALYTICS_ROLLUP_MINUTES` minutes (10) pour le jour en cours et la veille.
+
+- Les visiteurs uniques y sont estimés à environ 2 % près (HyperLogLog), sans compter deux fois un visiteur qui revient : la réponse porte `uniqueVisitorsEstimated: true`.
+- L'intervalle suit la durée : heure (≤ 3 jours), jour (≤ 120 jours), semaine (≤ 2 ans), mois au-delà.
+- Les répartitions complètes et le classement des liens sont paginés (`/api/analytics/breakdown`, `/api/analytics/top-links`).
 
 ## Statistiques vérifiables
 
@@ -412,11 +429,15 @@ bun run test:contracts       # contrat (Hardhat)
 bun run typecheck
 ```
 
-## Données de détection
+## Règles de détection
 
-Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, mémoire du projet). Ils sont dans `config/detection.json`, validé au démarrage par un schéma Zod : un champ invalide ou un poids manquant arrête le démarrage, avec le nom du champ.
+Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, ADR-010 dans la mémoire du projet). Ils sont en base, dans la table `DetectionRules`, et se modifient depuis la console (**Security → Detection rules**) ou par l'API, sans redéploiement : chaque processus les relit en 30 s au plus.
 
-| Clé | Contenu |
+- **Règles communes** : posées par la migration `20261215190000_detection_rules`, modifiables par un administrateur de la plateforme (`PUT /api/platform/detection-rules`).
+- **Règles du workspace** : ses propres marques, mots d'hameçonnage, extensions et poids, ajoutés aux règles communes sans les modifier ; rôle `ADMIN` (`PUT /api/workspace/detection-rules`).
+- **Lecture** : `GET /api/workspace/detection-rules` renvoie les deux.
+
+| Champ | Contenu |
 |---|---|
 | `brands` | Marques très imitées (mot cherché → domaines officiels), détectées sans `PROTECTED_DOMAINS` |
 | `phishingWords`, `riskySuffixes` | Mots d'hameçonnage, extensions jetables |
@@ -425,7 +446,7 @@ Les listes et poids des heuristiques ne sont pas dans le code (ADR-009, mémoire
 | `networks` | Fragments de noms d'opérateurs : hébergeurs (clics automatiques), mobiles |
 | `scores`, `limits` | Poids de chaque indice et seuils (âge du domaine, sous-domaines…) |
 
-Pour l'adapter sans toucher au code : copie le fichier, modifie-le, puis indique son chemin dans `DETECTION_RULES_FILE`. Les clés `$comment` servent de documentation et sont ignorées.
+Chaque modification est validée (un poids manquant ou hors de 0–100 est refusé avec le nom du champ) et inscrite au journal d'audit (`detection.changed`). Au démarrage, des règles communes absentes ou invalides arrêtent l'API.
 
 ## Déploiement (Render + Vercel)
 

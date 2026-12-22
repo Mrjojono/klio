@@ -1,7 +1,17 @@
 import type { IClickAnalytics, Interval } from "../../domain/analytics";
 import { fillGaps, resolveRange } from "./GetLinkStats";
 
-export type GetOverviewInput = { workspaceId: string; from?: Date; to?: Date; interval?: Interval; includeBots?: boolean; limit?: number };
+export type GetOverviewInput = {
+    workspaceId: string;
+    /** Restreint aux liens d'un dossier ou d'une campagne marketing. */
+    folderId?: string;
+    campaignId?: string;
+    from?: Date;
+    to?: Date;
+    interval?: Interval;
+    includeBots?: boolean;
+    limit?: number;
+};
 
 const DAY = 86_400_000;
 const OVERVIEW_DIMENSIONS = ["country", "device", "browser", "os", "refererHost", "language", "asOrg", "network"] as const;
@@ -16,14 +26,14 @@ export class GetOverviewUseCase {
         // Période précédente de même durée : sert aux variations (« +12 % »).
         const previous = { ...range, from: new Date(from.getTime() - (to.getTime() - from.getTime())), to: from };
         const limit = input.limit ?? 10;
-        const scope = { workspaceId: input.workspaceId };
+        const scope = { workspaceId: input.workspaceId, folderId: input.folderId, campaignId: input.campaignId };
 
         const [summary, previousSummary, series, links, topLinks, ...breakdowns] = await Promise.all([
             this.analytics.summary(scope, range),
             this.analytics.summary(scope, previous),
             this.analytics.timeseries(scope, range, interval),
             this.analytics.linkStatusCounts(input.workspaceId),
-            this.analytics.topLinks(input.workspaceId, range, limit),
+            this.analytics.topLinks(scope, range, limit),
             ...OVERVIEW_DIMENSIONS.map((d) => this.analytics.breakdown(scope, range, d, limit)),
         ]);
 
@@ -31,6 +41,7 @@ export class GetOverviewUseCase {
             range: { ...range, interval },
             summary,
             previous: { clicks: previousSummary.clicks, uniqueVisitors: previousSummary.uniqueVisitors },
+            source: summary.uniqueVisitorsEstimated ? ("daily" as const) : ("events" as const),
             timeseries: fillGaps(series, from, to, interval),
             links: {
                 total: Object.values(links).reduce((n, c) => n + c, 0),

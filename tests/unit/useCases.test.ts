@@ -139,6 +139,33 @@ describe("UpdateLinkUseCase", () => {
         const uc = new UpdateLinkUseCase(new InMemoryLinks([link]), guard(), passwords);
         expect((await uc.execute(link.code, { password: null })).passwordHash).toBeNull();
     });
+
+    /** Le lien est bloqué par l'anti-phishing entre la lecture et l'écriture d'une modification. */
+    function blockedDuringEdit() {
+        const link = makeLink({ status: LinkStatus.ACTIVE });
+        const links = new InMemoryLinks([link]);
+        const racing = {
+            hash: async () => {
+                links.byId.set(link.id, link.with({ status: LinkStatus.BLOCKED, blockedReason: "phishing" }));
+                return "hash";
+            },
+            verify: async () => true,
+        };
+        return { link, links, uc: new UpdateLinkUseCase(links, guard(), racing) };
+    }
+
+    it("modifier un lien ne lève pas un blocage survenu entre-temps", async () => {
+        const { link, links, uc } = blockedDuringEdit();
+        const saved = await uc.execute(link.id, { title: "New", password: "secret12" });
+        expect(saved).toMatchObject({ title: "New", status: LinkStatus.BLOCKED, blockedReason: "phishing" });
+        expect(links.byId.get(link.id)!.status).toBe(LinkStatus.BLOCKED);
+    });
+
+    it("un changement de statut est refusé si le lien a été bloqué entre-temps", async () => {
+        const { link, links, uc } = blockedDuringEdit();
+        await expect(uc.execute(link.id, { status: LinkStatus.ACTIVE, password: "secret12" })).rejects.toMatchObject({ code: "LINK_CHANGED" });
+        expect(links.byId.get(link.id)!.status).toBe(LinkStatus.BLOCKED);
+    });
 });
 
 function redirectSetup(linkOverrides = {}, geo: IGeoLocator = new NoopGeoLocator()) {

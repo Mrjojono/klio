@@ -5,7 +5,7 @@ import type { Anchor } from "./entities/Anchor";
 import type { AuditEntry, AuditKind } from "./entities/Audit";
 import type { ClickEvent, NetworkType, NewClickEvent } from "./entities/ClickEvent";
 import type { Conversion, ConversionType } from "./entities/Conversion";
-import type { Link, LinkStatus } from "./entities/Link";
+import type { Link, LinkPatch, LinkStatus } from "./entities/Link";
 import type {
     AbuseReason,
     AbuseReport,
@@ -19,6 +19,8 @@ import type {
     UrlScan,
 } from "./entities/Security";
 import type { DeliveryStatus, WebhookDelivery } from "./entities/WebhookDelivery";
+import type { DetectionRules, WorkspaceDetection } from "./security/rules";
+import type { LinkFolder, MarketingCampaign, WithLinkCount } from "./entities/LinkGroups";
 
 /** Portée d'une liste : un workspace, plus les données de plateforme pour le super-admin. */
 export type WorkspaceFilter = { workspaceId: string; includePlatform?: boolean };
@@ -31,6 +33,9 @@ export type LinkListQuery = PageQuery & {
     status?: LinkStatus;
     tag?: string;
     search?: string;
+    /** Identifiant de dossier, ou « none » : liens non classés. */
+    folderId?: string;
+    campaignId?: string;
 };
 
 export interface ILinkRepository {
@@ -38,7 +43,12 @@ export interface ILinkRepository {
     create(link: Link): Promise<Link>;
     findById(id: string): Promise<Link | null>;
     findByCode(code: string): Promise<Link | null>;
-    update(link: Link): Promise<Link>;
+    /**
+     * N'écrit que les champs du patch (undefined : inchangé), pour ne pas écraser un
+     * changement concurrent. Un changement de statut n'a lieu que si le lien est encore dans
+     * l'état lu (`link.status`), sinon ConflictError("LINK_CHANGED").
+     */
+    update(link: Link, patch: LinkPatch): Promise<Link>;
     delete(id: string): Promise<void>;
     list(query: LinkListQuery): Promise<Page<Link>>;
     /** Change le statut seulement s'il vaut `from`. Renvoie true si la transition a eu lieu. */
@@ -269,6 +279,7 @@ export interface ICustomDomainRepository {
     /** Domaines jamais vérifiés depuis `before` (les vérifiés comme les autres). */
     findDueForCheck(before: Date, limit: number): Promise<CustomDomain[]>;
     recordCheck(id: string, result: { verifiedAt: Date | null; lastError: string | null; checkedAt: Date }): Promise<CustomDomain>;
+    recordHosting(id: string, state: { hostingStatus: string | null; hostingError: string | null }): Promise<CustomDomain>;
     update(id: string, patch: { rootRedirectUrl?: string | null }): Promise<CustomDomain>;
     delete(id: string): Promise<void>;
     countLinks(hostname: string): Promise<number>;
@@ -281,6 +292,57 @@ export type StoredSecurityPolicy = SecurityPolicy & { updatedAt: Date; updatedBy
 export interface ISecurityPolicyRepository {
     find(workspaceId: string): Promise<StoredSecurityPolicy | null>;
     save(workspaceId: string, policy: SecurityPolicy, userId: string | null): Promise<StoredSecurityPolicy>;
+}
+
+// --- Dossiers et campagnes marketing --------------------------------------------------
+
+export interface ILinkFolderRepository {
+    list(workspaceId: string): Promise<WithLinkCount<LinkFolder>[]>;
+    findById(id: string): Promise<LinkFolder | null>;
+    /** Lève ConflictError("FOLDER_NAME_TAKEN") si le nom existe déjà dans le workspace. */
+    create(workspaceId: string, name: string): Promise<LinkFolder>;
+    rename(id: string, name: string): Promise<LinkFolder>;
+    /** Les liens du dossier deviennent non classés. */
+    delete(id: string): Promise<void>;
+}
+
+export type MarketingCampaignInput = Pick<MarketingCampaign, "name" | "description" | "startsAt" | "endsAt">;
+
+export interface IMarketingCampaignRepository {
+    list(query: PageQuery & { workspaceId: string; search?: string }): Promise<Page<WithLinkCount<MarketingCampaign>>>;
+    findById(id: string): Promise<WithLinkCount<MarketingCampaign> | null>;
+    /** Lève ConflictError("CAMPAIGN_NAME_TAKEN") si le nom existe déjà dans le workspace. */
+    create(workspaceId: string, input: MarketingCampaignInput): Promise<MarketingCampaign>;
+    update(id: string, input: Partial<MarketingCampaignInput>): Promise<MarketingCampaign>;
+    delete(id: string): Promise<void>;
+    addLinks(campaignId: string, linkIds: string[]): Promise<void>;
+    removeLinks(campaignId: string, linkIds: string[]): Promise<void>;
+    /** Campagnes d'un lien (fiche du lien). */
+    forLink(linkId: string): Promise<MarketingCampaign[]>;
+}
+
+// --- Règles de détection (ADR-010) ---------------------------------------------------
+
+/** Ligne brute : validée par l'application (une ligne abîmée ne doit pas passer inaperçue). */
+export type StoredDetectionRow = {
+    brands: unknown;
+    phishingWords: string[];
+    riskySuffixes: string[];
+    shorteners: string[];
+    hostingNetworks: string[];
+    mobileNetworks: string[];
+    confusables: unknown;
+    scores: unknown;
+    limits: unknown;
+    updatedAt: Date;
+    updatedByUserId: string | null;
+};
+
+export interface IDetectionRulesRepository {
+    platform(): Promise<StoredDetectionRow | null>;
+    workspace(workspaceId: string): Promise<StoredDetectionRow | null>;
+    savePlatform(rules: DetectionRules, userId: string | null): Promise<void>;
+    saveWorkspace(workspaceId: string, rules: WorkspaceDetection, userId: string | null): Promise<void>;
 }
 
 // --- Comptes et workspaces (ADR-005) -------------------------------------------------

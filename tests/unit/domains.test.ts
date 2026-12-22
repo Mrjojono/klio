@@ -4,7 +4,7 @@ import { DEFAULT_WORKSPACE_ID, type Principal } from "../../src/domain/entities/
 import { normalizeHostname, type CustomDomain } from "../../src/domain/entities/Domain";
 import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from "../../src/domain/errors";
 import type { ICustomDomainRepository, NewCustomDomain } from "../../src/domain/repositories";
-import type { IDnsTxtResolver } from "../../src/domain/services";
+import type { HostingState, IDnsTxtResolver, IDomainHosting } from "../../src/domain/services";
 import { silentLogger } from "../helpers/fakes";
 
 class InMemoryDomains implements ICustomDomainRepository {
@@ -12,7 +12,7 @@ class InMemoryDomains implements ICustomDomainRepository {
     links = new Map<string, number>();
     async create(d: NewCustomDomain) {
         if ([...this.rows.values()].some((r) => r.hostname === d.hostname)) throw new ConflictError("DOMAIN_TAKEN", "taken");
-        const row = { ...d, verifiedAt: null, lastCheckedAt: null, lastError: null, createdAt: new Date() };
+        const row = { ...d, verifiedAt: null, lastCheckedAt: null, lastError: null, hostingStatus: null, hostingError: null, createdAt: new Date() };
         this.rows.set(d.id, row);
         return row;
     }
@@ -36,6 +36,11 @@ class InMemoryDomains implements ICustomDomainRepository {
         this.rows.set(id, row);
         return row;
     }
+    async recordHosting(id: string, state: { hostingStatus: string | null; hostingError: string | null }) {
+        const row = { ...this.rows.get(id)!, ...state };
+        this.rows.set(id, row);
+        return row;
+    }
     async update(id: string, patch: { rootRedirectUrl?: string | null }) {
         const row = { ...this.rows.get(id)!, ...patch };
         this.rows.set(id, row);
@@ -55,6 +60,21 @@ class FakeDns implements IDnsTxtResolver {
     async resolveTxt(name: string) {
         if (this.failing) throw Object.assign(new Error("timeout"), { code: "ETIMEOUT" });
         return this.records.get(name) ?? [];
+    }
+}
+
+class FakeHosting implements IDomainHosting {
+    readonly attached = new Set<string>();
+    next: HostingState = { status: "attached", error: null };
+    calls: string[] = [];
+    async attach(h: string) {
+        this.calls.push(`attach ${h}`);
+        if (this.next.status !== "error") this.attached.add(h);
+        return this.next;
+    }
+    async detach(h: string) {
+        this.calls.push(`detach ${h}`);
+        this.attached.delete(h);
     }
 }
 
@@ -128,5 +148,45 @@ describe("domaines personnalisés", () => {
         t.repo.links.set("go.acme.com", 0);
         await t.domains.remove(admin, d.id);
         expect(await t.domains.list(admin)).toHaveLength(0);
+    });
+
+    it("HTTPS chez l'hébergeur : ajouté une fois vérifié, réessayé après une erreur, retiré ensuite", async () => {
+        const repo = new InMemoryDomains();
+        const dns = new FakeDns();
+        const hosting = new FakeHosting();
+        const domains = new CustomDomains(repo, dns, "klio.example.com", silentLogger, hosting);
+        const d = await domains.add(admin, { hostname: "go.acme.com" });
+        expect(d.https).toEqual({ managed: true, status: null, error: null });
+
+        // Pas vérifié : rien chez l'hébergeur.
+        await domains.verify(admin, d.id);
+        expect(hosting.calls).toEqual([]);
+
+        // Vérifié, mais l'hébergeur refuse (quota) : l'erreur est visible et l'ajout réessayé.
+        dns.records.set("_klio.go.acme.com", [d.dns.txt.value]);
+        hosting.next = { status: "error", error: "Render: custom domain limit reached" };
+        expect((await domains.verify(admin, d.id)).https).toMatchObject({ status: "error", error: "Render: custom domain limit reached" });
+        hosting.next = { status: "attached", error: null };
+        expect((await domains.verify(admin, d.id)).https).toMatchObject({ status: "attached", error: null });
+        expect(hosting.attached.has("go.acme.com")).toBe(true);
+
+        // Déjà attaché : pas de nouvel appel.
+        await domains.verify(admin, d.id);
+        expect(hosting.calls.filter((c) => c.startsWith("attach"))).toHaveLength(2);
+
+        // TXT retiré : retiré de l'hébergeur.
+        dns.records.clear();
+        expect((await domains.verify(admin, d.id)).https.status).toBeNull();
+        expect(hosting.attached.has("go.acme.com")).toBe(false);
+
+        // Suppression d'un domaine attaché : retiré aussi.
+        dns.records.set("_klio.go.acme.com", [d.dns.txt.value]);
+        await domains.verify(admin, d.id);
+        await domains.remove(admin, d.id);
+        expect(hosting.calls.at(-1)).toBe("detach go.acme.com");
+
+        // Sans hébergeur configuré : HTTPS géré par un proxy.
+        const plain = new CustomDomains(new InMemoryDomains(), dns, "klio.example.com", silentLogger);
+        expect((await plain.add(admin, { hostname: "go.acme.com" })).https).toEqual({ managed: false, status: null, error: null });
     });
 });

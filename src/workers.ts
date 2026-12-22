@@ -33,7 +33,11 @@ const workers = [
         { connection, concurrency: 10 },
     ),
 
-    new Worker(QUEUES.maintenance, () => c.useCases.runMaintenance.execute(), { connection }),
+    new Worker(
+        QUEUES.maintenance,
+        (job: Job) => (job.name === "analytics.rollup" ? c.useCases.rollupClicks.execute() : c.useCases.runMaintenance.execute()),
+        { connection },
+    ),
 
     // Concurrence 1 : deux lots d'ancrage ne tournent jamais en même temps.
     new Worker(QUEUES.anchors, () => c.useCases.runAnchoring.execute(), { connection, concurrency: 1 }),
@@ -90,6 +94,12 @@ for (const worker of workers) {
 
 // Planification idempotente : redémarrer les workers ne duplique pas les tâches.
 await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler("maintenance", { every: 60_000 });
+// Agrégats quotidiens des clics (longues périodes d'analytics) : jour en cours et veille.
+await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler(
+    "analytics-rollup",
+    { every: env.ANALYTICS_ROLLUP_MINUTES * 60_000 },
+    { name: "analytics.rollup", data: {} },
+);
 await c.bullmq!.queue(QUEUES.anchors).upsertJobScheduler(
     "anchoring",
     { pattern: env.ANCHOR_CRON },

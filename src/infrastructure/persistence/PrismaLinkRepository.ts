@@ -1,6 +1,6 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type { Link, LinkStatus } from "../../domain/entities/Link";
-import { ConflictError } from "../../domain/errors";
+import type { Link, LinkPatch, LinkStatus } from "../../domain/entities/Link";
+import { ConflictError, NotFoundError } from "../../domain/errors";
 import type { ILinkRepository, LinkListQuery, Page } from "../../domain/repositories";
 import { linkData, paginate, toLink } from "./mappers";
 
@@ -39,14 +39,16 @@ export class PrismaLinkRepository implements ILinkRepository {
         return row ? toLink(row) : null;
     }
 
-    async update(link: Link): Promise<Link> {
-        const data = linkData(link);
-        const row = await this.prisma.link.update({
-            where: { id: link.id },
+    async update(link: Link, patch: LinkPatch): Promise<Link> {
+        const { count } = await this.prisma.link.updateMany({
+            where: { id: link.id, status: patch.status === undefined ? undefined : link.status },
             // `routing: null` doit effacer la colonne JSON.
-            data: { ...data, routing: link.routing === null ? Prisma.DbNull : data.routing },
+            data: { ...patch, routing: patch.routing === null ? Prisma.DbNull : (patch.routing as Prisma.InputJsonValue | undefined) },
         });
-        return toLink(row);
+        const current = await this.findById(link.id);
+        if (!current) throw new NotFoundError("Link");
+        if (count === 0) throw new ConflictError("LINK_CHANGED", "The link's status just changed: reload it and try again");
+        return current;
     }
 
     async delete(id: string): Promise<void> {
@@ -58,6 +60,8 @@ export class PrismaLinkRepository implements ILinkRepository {
             workspaceId: query.workspaceId,
             status: query.status,
             tags: query.tag ? { has: query.tag } : undefined,
+            folderId: query.folderId === "none" ? null : query.folderId,
+            campaigns: query.campaignId ? { some: { campaignId: query.campaignId } } : undefined,
             OR: query.search
                 ? [
                       { code: { contains: query.search, mode: "insensitive" } },

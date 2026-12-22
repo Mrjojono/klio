@@ -1,16 +1,19 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
-import type {
-    AnalyticsRange,
-    AnalyticsSummary,
-    BreakdownRow,
-    ConversionTotals,
-    Dimension,
-    IClickAnalytics,
-    Interval,
-    LinkScope,
-    TimeBucket,
-    TopLinkRow,
+import {
+    DIMENSIONS,
+    type AnalyticsRange,
+    type AnalyticsScope,
+    type AnalyticsSummary,
+    type BreakdownRow,
+    type ConversionTotals,
+    type Dimension,
+    type IClickAnalytics,
+    type IClickRollups,
+    type Interval,
+    type TimeBucket,
+    type TopLinkRow,
 } from "../../domain/analytics";
+import { estimateVisitors } from "../../shared/visitorSketch";
 
 /** Colonnes autorisées : jamais de nom de colonne venant directement de la requête. */
 const COLUMNS: Record<Dimension, string> = {
@@ -28,29 +31,104 @@ const COLUMNS: Record<Dimension, string> = {
     utmSource: "utmSource",
 };
 
-export class PrismaClickAnalytics implements IClickAnalytics {
-    constructor(private readonly prisma: PrismaClient) {}
+const DAY_MS = 86_400_000;
 
-    private scope(scope: LinkScope) {
-        return "linkId" in scope
-            ? Prisma.sql`"linkId" = ${scope.linkId} AND`
-            : Prisma.sql`"linkId" IN (SELECT "id" FROM "Link" WHERE "workspaceId" = ${scope.workspaceId}) AND`;
+/** Jour UTC (date seule) d'un instant. */
+const utcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+
+/**
+ * Statistiques de clics. Deux sources :
+ * - les clics bruts (ClickEvent) pour les périodes courtes, exacts à la seconde ;
+ * - les agrégats quotidiens (ClickDaily, ClickDailyDimension) au-delà de `rollupAfterDays`,
+ *   pour que les longues périodes restent rapides quel que soit le volume de clics.
+ */
+export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
+    constructor(
+        private readonly prisma: PrismaClient,
+        private readonly rollupAfterDays = 31,
+    ) {}
+
+    /** Les longues périodes, au jour près, se lisent dans les agrégats. */
+    private useRollups(range: AnalyticsRange, interval?: Interval): boolean {
+        if (interval === "hour") return false;
+        return range.to.getTime() - range.from.getTime() > this.rollupAfterDays * DAY_MS;
     }
 
-    private where(linkId: LinkScope, range: AnalyticsRange) {
-        return Prisma.sql`${this.scope(linkId)} "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}
-            AND (${range.includeBots} OR NOT "isBot")`;
+    /** Filtre de périmètre ; `alias` : préfixe de table éventuel. */
+    private scope(scope: AnalyticsScope, alias = "") {
+        const col = (name: string) => Prisma.raw(`${alias ? `${alias}.` : ""}"${name}"`);
+        const parts = [Prisma.sql`${col("workspaceId")} = ${scope.workspaceId}`];
+        if (scope.linkId) parts.push(Prisma.sql`${col("linkId")} = ${scope.linkId}`);
+        if (scope.folderId) {
+            parts.push(Prisma.sql`${col("linkId")} IN (SELECT "id" FROM "Link" WHERE "folderId" = ${scope.folderId})`);
+        }
+        if (scope.campaignId) {
+            parts.push(
+                Prisma.sql`${col("linkId")} IN (SELECT "linkId" FROM "MarketingCampaignLink" WHERE "campaignId" = ${scope.campaignId})`,
+            );
+        }
+        return Prisma.join(parts, " AND ");
     }
 
-    async summary(linkId: LinkScope, range: AnalyticsRange): Promise<AnalyticsSummary> {
+    private events(scope: AnalyticsScope, range: AnalyticsRange, alias = "") {
+        const col = (name: string) => Prisma.raw(`${alias ? `${alias}.` : ""}"${name}"`);
+        return Prisma.sql`${this.scope(scope, alias)} AND ${col("clickedAt")} >= ${range.from} AND ${col("clickedAt")} < ${range.to}
+            AND (${range.includeBots} OR NOT ${col("isBot")})`;
+    }
+
+    /** Jours couverts (bornes incluses) dans les agrégats. */
+    private days(scope: AnalyticsScope, range: AnalyticsRange, alias = "") {
+        const col = (name: string) => Prisma.raw(`${alias ? `${alias}.` : ""}"${name}"`);
+        const last = new Date(range.to.getTime() - 1);
+        return Prisma.sql`${this.scope(scope, alias)} AND ${col("day")} >= ${utcDay(range.from)}::date AND ${col("day")} <= ${utcDay(last)}::date`;
+    }
+
+    /**
+     * Visiteurs uniques estimés depuis les agrégats, par clé : fusion des résumés HyperLogLog
+     * (maximum par registre), donc un visiteur revenu plusieurs jours ou sur plusieurs liens
+     * ne compte qu'une fois.
+     */
+    private async visitors(key: Prisma.Sql, where: Prisma.Sql, includeBots: boolean): Promise<Map<string, number>> {
+        const rows = await this.prisma.$queryRaw<{ key: string; filled: number; inverse_sum: number }[]>`
+            SELECT r.key, COUNT(*)::int AS filled, SUM(power(2::float8, -(r.entry % 64)))::float8 AS inverse_sum
+            FROM (
+                SELECT ${key} AS key, MAX(s.entry) AS entry
+                FROM "ClickDaily" d
+                CROSS JOIN LATERAL unnest(CASE WHEN ${includeBots} THEN d."humanSketch" || d."botSketch" ELSE d."humanSketch" END) AS s(entry)
+                WHERE ${where}
+                GROUP BY 1, s.entry / 64
+            ) r
+            GROUP BY r.key`;
+        return new Map(rows.map((r) => [r.key, estimateVisitors(r.filled, r.inverse_sum)]));
+    }
+
+    async summary(scope: AnalyticsScope, range: AnalyticsRange): Promise<AnalyticsSummary> {
+        if (this.useRollups(range)) {
+            const query = this.prisma.$queryRaw<
+                { clicks: number; bot_clicks: number; first_day: Date | null; last_day: Date | null }[]
+            >`
+                SELECT
+                    COALESCE(SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END), 0)::int AS clicks,
+                    COALESCE(SUM("clicks" - "humanClicks"), 0)::int AS bot_clicks,
+                    MIN("day") FILTER (WHERE (CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END) > 0) AS first_day,
+                    MAX("day") FILTER (WHERE (CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END) > 0) AS last_day
+                FROM "ClickDaily"
+                WHERE ${this.days(scope, range)}`;
+            const [[row], visitors] = await Promise.all([
+                query,
+                this.visitors(Prisma.sql`'all'`, this.days(scope, range, "d"), range.includeBots),
+            ]);
+            return {
+                clicks: row?.clicks ?? 0,
+                uniqueVisitors: visitors.get("all") ?? 0,
+                uniqueVisitorsEstimated: true,
+                botClicks: row?.bot_clicks ?? 0,
+                firstClickAt: row?.first_day ?? null,
+                lastClickAt: row?.last_day ?? null,
+            };
+        }
         const [row] = await this.prisma.$queryRaw<
-            {
-                clicks: number;
-                unique_visitors: number;
-                bot_clicks: number;
-                first_click: Date | null;
-                last_click: Date | null;
-            }[]
+            { clicks: number; unique_visitors: number; bot_clicks: number; first_click: Date | null; last_click: Date | null }[]
         >`
             SELECT
                 COUNT(*) FILTER (WHERE ${range.includeBots} OR NOT "isBot")::int AS clicks,
@@ -59,65 +137,95 @@ export class PrismaClickAnalytics implements IClickAnalytics {
                 MIN("clickedAt") FILTER (WHERE ${range.includeBots} OR NOT "isBot") AS first_click,
                 MAX("clickedAt") FILTER (WHERE ${range.includeBots} OR NOT "isBot") AS last_click
             FROM "ClickEvent"
-            WHERE ${this.scope(linkId)} "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}`;
+            WHERE ${this.scope(scope)} AND "clickedAt" >= ${range.from} AND "clickedAt" < ${range.to}`;
         return {
             clicks: row?.clicks ?? 0,
             uniqueVisitors: row?.unique_visitors ?? 0,
+            uniqueVisitorsEstimated: false,
             botClicks: row?.bot_clicks ?? 0,
             firstClickAt: row?.first_click ?? null,
             lastClickAt: row?.last_click ?? null,
         };
     }
 
-    async timeseries(linkId: LinkScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]> {
+    async timeseries(scope: AnalyticsScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]> {
+        if (this.useRollups(range, interval)) {
+            const [buckets, visitors] = await Promise.all([
+                this.prisma.$queryRaw<{ bucket: Date; clicks: number }[]>`
+                    SELECT date_trunc(${interval}, "day"::timestamp) AS bucket,
+                           SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks
+                    FROM "ClickDaily"
+                    WHERE ${this.days(scope, range)}
+                    GROUP BY 1 ORDER BY 1`,
+                this.visitors(
+                    Prisma.sql`to_char(date_trunc(${interval}, d."day"::timestamp), 'YYYY-MM-DD')`,
+                    this.days(scope, range, "d"),
+                    range.includeBots,
+                ),
+            ]);
+            return buckets.map((b) => ({ ...b, uniqueVisitors: visitors.get(b.bucket.toISOString().slice(0, 10)) ?? 0 }));
+        }
         const rows = await this.prisma.$queryRaw<{ bucket: Date; clicks: number; unique_visitors: number }[]>`
-            SELECT date_trunc(${interval}, "clickedAt") AS bucket,
-                   COUNT(*)::int AS clicks,
-                   COUNT(DISTINCT "ipHash")::int AS unique_visitors
-            FROM "ClickEvent"
-            WHERE ${this.where(linkId, range)}
-            GROUP BY 1 ORDER BY 1`;
+                SELECT date_trunc(${interval}, "clickedAt") AS bucket,
+                       COUNT(*)::int AS clicks,
+                       COUNT(DISTINCT "ipHash")::int AS unique_visitors
+                FROM "ClickEvent"
+                WHERE ${this.events(scope, range)}
+                GROUP BY 1 ORDER BY 1`;
         return rows.map((r) => ({ bucket: r.bucket, clicks: r.clicks, uniqueVisitors: r.unique_visitors }));
     }
 
-    async breakdown(
-        linkId: LinkScope,
-        range: AnalyticsRange,
-        dimension: Dimension,
-        limit: number,
-    ): Promise<BreakdownRow[]> {
+    async breakdown(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset = 0): Promise<BreakdownRow[]> {
+        if (this.useRollups(range)) {
+            return this.prisma.$queryRaw<BreakdownRow[]>`
+                SELECT "value", SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks
+                FROM "ClickDailyDimension"
+                WHERE ${this.days(scope, range)} AND "dimension" = ${dimension}
+                GROUP BY 1
+                HAVING SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END) > 0
+                ORDER BY 2 DESC, 1 LIMIT ${limit} OFFSET ${offset}`;
+        }
         const column = Prisma.raw(`"${COLUMNS[dimension]}"`);
-        const rows = await this.prisma.$queryRaw<{ value: string; clicks: number }[]>`
+        return this.prisma.$queryRaw<BreakdownRow[]>`
             SELECT COALESCE(${column}, 'unknown') AS value, COUNT(*)::int AS clicks
             FROM "ClickEvent"
-            WHERE ${this.where(linkId, range)}
-            GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${limit}`;
-        return rows;
+            WHERE ${this.events(scope, range)}
+            GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${limit} OFFSET ${offset}`;
     }
 
-    async conversions(linkId: LinkScope, range: AnalyticsRange): Promise<ConversionTotals[]> {
-        const rows = await this.prisma.$queryRaw<
-            { type: string; count: number; currency: string | null; amount: number }[]
-        >`
-            SELECT "type"::text AS type, "currency", COUNT(*)::int AS count,
-                   COALESCE(SUM("amount"), 0)::int AS amount
-            FROM "Conversion"
-            WHERE ${this.scope(linkId)} "createdAt" >= ${range.from} AND "createdAt" < ${range.to}
+    async conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]> {
+        // Les conversions sont peu nombreuses : toujours lues directement.
+        return this.prisma.$queryRaw<ConversionTotals[]>`
+            SELECT cv."type"::text AS type, cv."currency", COUNT(*)::int AS count,
+                   COALESCE(SUM(cv."amount"), 0)::int AS amount
+            FROM "Conversion" cv JOIN "Link" l ON l."id" = cv."linkId"
+            WHERE ${linkScope(scope)}
+              AND cv."createdAt" >= ${range.from} AND cv."createdAt" < ${range.to}
             GROUP BY 1, 2 ORDER BY 1, 2`;
-        return rows;
     }
 
-    async topLinks(workspaceId: string, range: AnalyticsRange, limit: number): Promise<TopLinkRow[]> {
-        const rows = await this.prisma.$queryRaw<
-            { link_id: string; code: string; target_url: string; clicks: number; unique_visitors: number }[]
-        >`
-            SELECT c."linkId" AS link_id, l."code", l."targetUrl" AS target_url,
-                   COUNT(*)::int AS clicks, COUNT(DISTINCT c."ipHash")::int AS unique_visitors
-            FROM "ClickEvent" c JOIN "Link" l ON l."id" = c."linkId"
-            WHERE l."workspaceId" = ${workspaceId}
-              AND c."clickedAt" >= ${range.from} AND c."clickedAt" < ${range.to}
-              AND (${range.includeBots} OR NOT c."isBot")
-            GROUP BY 1, 2, 3 ORDER BY 4 DESC, 2 LIMIT ${limit}`;
+    async topLinks(scope: AnalyticsScope, range: AnalyticsRange, limit: number, offset = 0): Promise<TopLinkRow[]> {
+        if (this.useRollups(range)) {
+            const top = await this.prisma.$queryRaw<Omit<TopLinkRow, "uniqueVisitors">[]>`
+                SELECT d."linkId", l."code", l."targetUrl",
+                       SUM(CASE WHEN ${range.includeBots} THEN d."clicks" ELSE d."humanClicks" END)::int AS clicks
+                FROM "ClickDaily" d JOIN "Link" l ON l."id" = d."linkId"
+                WHERE ${this.days(scope, range, "d")}
+                GROUP BY 1, 2, 3
+                HAVING SUM(CASE WHEN ${range.includeBots} THEN d."clicks" ELSE d."humanClicks" END) > 0
+                ORDER BY 4 DESC, 2 LIMIT ${limit} OFFSET ${offset}`;
+            if (!top.length) return [];
+            // Visiteurs : seulement pour les liens de la page.
+            const onPage = Prisma.sql`${this.days(scope, range, "d")} AND d."linkId" IN (${Prisma.join(top.map((l) => l.linkId))})`;
+            const visitors = await this.visitors(Prisma.sql`d."linkId"`, onPage, range.includeBots);
+            return top.map((l) => ({ ...l, uniqueVisitors: visitors.get(l.linkId) ?? 0 }));
+        }
+        const rows = await this.prisma.$queryRaw<{ link_id: string; code: string; target_url: string; clicks: number; unique_visitors: number }[]>`
+                SELECT c."linkId" AS link_id, l."code", l."targetUrl" AS target_url,
+                       COUNT(*)::int AS clicks, COUNT(DISTINCT c."ipHash")::int AS unique_visitors
+                FROM "ClickEvent" c JOIN "Link" l ON l."id" = c."linkId"
+                WHERE ${this.events(scope, range, "c")}
+                GROUP BY 1, 2, 3 ORDER BY 4 DESC, 2 LIMIT ${limit} OFFSET ${offset}`;
         return rows.map((r) => ({
             linkId: r.link_id,
             code: r.code,
@@ -133,4 +241,60 @@ export class PrismaClickAnalytics implements IClickAnalytics {
             WHERE "workspaceId" = ${workspaceId} GROUP BY 1`;
         return Object.fromEntries(rows.map((r) => [r.status, r.count]));
     }
+
+    /** Recalcule les agrégats d'un jour UTC (idempotent : remplace ceux du jour). */
+    async rebuildDay(day: Date): Promise<void> {
+        const start = utcDay(day);
+        const end = new Date(start.getTime() + DAY_MS);
+        const dims = Prisma.join(
+            DIMENSIONS.map((d) => Prisma.sql`(${d}, c.${Prisma.raw(`"${COLUMNS[d]}"`)})`),
+            ", ",
+        );
+        await this.prisma.$transaction([
+            this.prisma.$executeRaw`DELETE FROM "ClickDaily" WHERE "day" = ${start}::date`,
+            this.prisma.$executeRaw`DELETE FROM "ClickDailyDimension" WHERE "day" = ${start}::date`,
+            this.prisma.$executeRaw`
+                WITH clicks AS (
+                    SELECT "linkId", "workspaceId", "isBot", "visitor_sketch_entry"("ipHash") AS entry
+                    FROM "ClickEvent"
+                    WHERE "clickedAt" >= ${start} AND "clickedAt" < ${end} AND "workspaceId" IS NOT NULL
+                ), registers AS (
+                    SELECT "linkId", "isBot", MAX(entry) AS entry
+                    FROM clicks WHERE entry IS NOT NULL
+                    GROUP BY "linkId", "isBot", entry / 64
+                ), sketches AS (
+                    SELECT "linkId",
+                           array_agg(entry) FILTER (WHERE NOT "isBot") AS human,
+                           array_agg(entry) FILTER (WHERE "isBot") AS bot
+                    FROM registers GROUP BY "linkId"
+                ), totals AS (
+                    SELECT "linkId", MIN("workspaceId") AS "workspaceId",
+                           COUNT(*)::int AS clicks, COUNT(*) FILTER (WHERE NOT "isBot")::int AS human_clicks
+                    FROM clicks GROUP BY "linkId"
+                )
+                INSERT INTO "ClickDaily" ("day", "linkId", "workspaceId", "clicks", "humanClicks", "humanSketch", "botSketch")
+                SELECT ${start}::date, t."linkId", t."workspaceId", t.clicks, t.human_clicks,
+                       COALESCE(s.human, ARRAY[]::int[]), COALESCE(s.bot, ARRAY[]::int[])
+                FROM totals t LEFT JOIN sketches s ON s."linkId" = t."linkId"`,
+            this.prisma.$executeRaw`
+                INSERT INTO "ClickDailyDimension" ("day", "linkId", "workspaceId", "dimension", "value", "clicks", "humanClicks")
+                SELECT ${start}::date, c."linkId", MIN(c."workspaceId"), d.dimension, COALESCE(d.value, 'unknown'),
+                       COUNT(*)::int, COUNT(*) FILTER (WHERE NOT c."isBot")::int
+                FROM "ClickEvent" c
+                CROSS JOIN LATERAL (VALUES ${dims}) AS d(dimension, value)
+                WHERE c."clickedAt" >= ${start} AND c."clickedAt" < ${end} AND c."workspaceId" IS NOT NULL
+                GROUP BY c."linkId", d.dimension, COALESCE(d.value, 'unknown')`,
+        ]);
+    }
+}
+
+/** Périmètre sur la table Link (alias l) : conversions. */
+function linkScope(scope: AnalyticsScope) {
+    const parts = [Prisma.sql`l."workspaceId" = ${scope.workspaceId}`];
+    if (scope.linkId) parts.push(Prisma.sql`l."id" = ${scope.linkId}`);
+    if (scope.folderId) parts.push(Prisma.sql`l."folderId" = ${scope.folderId}`);
+    if (scope.campaignId) {
+        parts.push(Prisma.sql`l."id" IN (SELECT "linkId" FROM "MarketingCampaignLink" WHERE "campaignId" = ${scope.campaignId})`);
+    }
+    return Prisma.join(parts, " AND ");
 }

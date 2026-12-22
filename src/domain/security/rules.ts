@@ -1,7 +1,7 @@
 /**
- * Données de détection (ADR-009) : listes et poids des heuristiques. Elles ne sont pas
- * codées en dur : elles viennent de `config/detection.json` (ou de DETECTION_RULES_FILE),
- * validé au démarrage, et sont passées aux fonctions de détection.
+ * Règles de détection (ADR-009, ADR-010) : listes et poids des heuristiques. Elles ne sont
+ * pas codées en dur : elles sont en base (règles communes posées par la migration, ajouts
+ * de chaque workspace), modifiables depuis la console, et passées aux fonctions de détection.
  */
 
 /** Indices heuristiques dont le poids est réglable. */
@@ -64,3 +64,38 @@ export type DetectionRules = {
     scores: Record<HeuristicCode, number>;
     limits: DetectionLimits;
 };
+
+/**
+ * Ajouts propres à un workspace : ils s'ajoutent aux règles communes sans les modifier.
+ * `scores` remplace le poids d'un indice pour ce workspace seulement.
+ */
+export type WorkspaceDetection = {
+    brands: Record<string, string[]>;
+    phishingWords: string[];
+    riskySuffixes: string[];
+    scores: Partial<Record<HeuristicCode, number>>;
+};
+
+export const EMPTY_WORKSPACE_DETECTION: WorkspaceDetection = { brands: {}, phishingWords: [], riskySuffixes: [], scores: {} };
+
+export function hasWorkspaceDetection(ws: WorkspaceDetection): boolean {
+    return (
+        Object.keys(ws.brands).length > 0 || ws.phishingWords.length > 0 || ws.riskySuffixes.length > 0 || Object.keys(ws.scores).length > 0
+    );
+}
+
+/** Règles effectives d'un workspace : communes + ajouts, poids du workspace prioritaires. */
+export function mergeDetection(platform: DetectionRules, ws: WorkspaceDetection): DetectionRules {
+    if (!hasWorkspaceDetection(ws)) return platform;
+    const brands: Record<string, string[]> = { ...platform.brands };
+    for (const [word, domains] of Object.entries(ws.brands)) {
+        brands[word] = [...new Set([...(brands[word] ?? []), ...domains])];
+    }
+    return {
+        ...platform,
+        brands,
+        phishingWords: [...new Set([...platform.phishingWords, ...ws.phishingWords])],
+        riskySuffixes: [...new Set([...platform.riskySuffixes, ...ws.riskySuffixes])],
+        scores: { ...platform.scores, ...ws.scores },
+    };
+}

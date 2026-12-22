@@ -3,16 +3,20 @@ export const AUDIT_KINDS = [
     "security.decision",
     "link.blocked",
     "link.unblocked",
+    "link.created",
+    "link.updated",
+    "link.deleted",
     "abuse.reported",
     "abuse.resolved",
     "campaign.launched",
     "campaign.ended",
     "registry.alert",
     "policy.changed",
+    "detection.changed",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 
-export type AuditSubjectType = "scan" | "security_event" | "link" | "abuse_report" | "campaign" | "registry" | "workspace";
+export type AuditSubjectType = "scan" | "security_event" | "link" | "abuse_report" | "campaign" | "registry" | "workspace" | "platform";
 
 export type AuditEntry = {
     id: string;

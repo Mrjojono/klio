@@ -32,7 +32,9 @@ import {
     RecordingJobs,
     silentLogger,
 } from "../helpers/fakes";
-import { rules } from "../helpers/rules";
+import { detection, rules } from "../helpers/rules";
+import type { ScanFacts } from "../../src/domain/security/policy";
+import { EMPTY_WORKSPACE_DETECTION, mergeDetection } from "../../src/domain/security/rules";
 
 const THRESHOLDS = { warn: 30, block: 70 };
 const DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36";
@@ -116,7 +118,7 @@ describe("politique de sécurité : workspace et lien", () => {
     const admin: Principal = { userId: "u1", apiKeyId: null, workspaceId: DEFAULT_WORKSPACE_ID, role: "ADMIN", superAdmin: false };
 
     it("sans politique, le workspace suit le serveur ; un membre ne peut rien changer", async () => {
-        const policies = new SecurityPolicies(new InMemoryPolicies(), { serverDefault: "PROTECT", thresholds: THRESHOLDS, rules });
+        const policies = new SecurityPolicies(new InMemoryPolicies(), { serverDefault: "PROTECT", thresholds: THRESHOLDS, detection });
         expect(await policies.forWorkspace(DEFAULT_WORKSPACE_ID)).toMatchObject({ mode: "PROTECT", inherited: true });
         await expect(policies.update({ ...admin, role: "MEMBER" }, policy("OFF"))).rejects.toBeInstanceOf(ForbiddenError);
         const saved = await policies.update(admin, policy("STRICT", { blocklist: ["HTTPS://Evil.example/"] }));
@@ -140,7 +142,7 @@ describe("politique de sécurité : workspace et lien", () => {
         const protection = new ClickProtection(scanner, events, alerts, Buffer.from("k"), { enabled: false, timeoutMs: 1_000 }, silentLogger);
         const repo = new InMemoryPolicies();
         if (mode) repo.rows.set(DEFAULT_WORKSPACE_ID, { ...policy(mode), updatedAt: new Date(), updatedByUserId: null });
-        const policies = new SecurityPolicies(repo, { serverDefault: "OFF", thresholds: THRESHOLDS, rules });
+        const policies = new SecurityPolicies(repo, { serverDefault: "OFF", thresholds: THRESHOLDS, detection });
         const uc = new ResolveRedirectUseCase(
             links,
             clicks as unknown as IClickRepository,
@@ -190,5 +192,38 @@ describe("politique de sécurité : workspace et lien", () => {
         const t = setup("STRICT", { "https://dest.example": ["BLOCK", 100] }, "OFF");
         expect((await t.uc.execute(t.input)).kind).toBe("redirect");
         expect(t.scanner.calls).toHaveLength(0);
+    });
+});
+
+describe("règles de détection du workspace (ADR-010)", () => {
+    const facts = (url: string, signals: ScanFacts["signals"] = []): ScanFacts => ({ url, finalUrl: url, chain: [], signals, incomplete: [] });
+
+    it("fusion : les ajouts du workspace s'ajoutent, ses poids priment", () => {
+        const merged = mergeDetection(rules, { brands: { acmebank: ["acmebank.com"] }, phishingWords: ["payer"], riskySuffixes: [], scores: { risky_tld: 55 } });
+        expect(merged.brands.acmebank).toEqual(["acmebank.com"]);
+        expect(merged.brands.paypal).toEqual(rules.brands.paypal);
+        expect(merged.phishingWords).toContain("payer");
+        expect(merged.scores.risky_tld).toBe(55);
+        expect(merged.scores.homograph).toBe(rules.scores.homograph);
+        // Sans ajout : les règles communes telles quelles.
+        expect(mergeDetection(rules, EMPTY_WORKSPACE_DETECTION)).toBe(rules);
+    });
+
+    it("une analyse en cache prend les poids en vigueur ; les preuves directes gardent le leur", () => {
+        const cached = facts("https://x.example/", [
+            { source: "heuristics", code: "risky_tld", score: 10, detail: ".xyz" },
+            { source: "feed:test", code: "listed_in_feed", score: 100, critical: true, detail: "listé" },
+        ]);
+        const out = applyPolicy(cached, policy("PROTECT"), THRESHOLDS, { ...rules, scores: { ...rules.scores, risky_tld: 0 } });
+        expect(out.signals.find((s) => s.code === "risky_tld")?.score).toBe(0);
+        expect(out.signals.find((s) => s.code === "listed_in_feed")?.score).toBe(100);
+    });
+
+    it("une marque du workspace est cherchée dans l'analyse partagée", () => {
+        const ws = mergeDetection(rules, { brands: { acmebank: ["acmebank.com"] }, phishingWords: [], riskySuffixes: [], scores: {} });
+        const out = applyPolicy(facts("https://acmebank-login.example/"), policy("PROTECT"), THRESHOLDS, ws, { recheckBrands: true });
+        expect(out.signals.map((s) => s.code)).toContain("brand_impersonation");
+        // Sans ses règles, un autre workspace ne voit rien.
+        expect(applyPolicy(facts("https://acmebank-login.example/"), policy("PROTECT"), THRESHOLDS, rules).signals).toEqual([]);
     });
 });

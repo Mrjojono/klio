@@ -1,12 +1,16 @@
 import { BusinessRuleError } from "../../domain/errors";
 import { matchesDomain } from "../../domain/security/policy";
 import type { Logger } from "../../domain/services";
+import type { UrlScan } from "../../domain/entities/Security";
 import type { UrlAssessor } from "../security/UrlScanner";
 
 const LINK_SCAN_TIMEOUT_MS = 8_000;
 
-/** Liste noire de domaines d'un workspace (ADR-007). */
-export type WorkspaceBlocklist = (workspaceId: string) => Promise<string[]>;
+/**
+ * Règles d'un workspace pour vérifier une destination : sa liste noire (ADR-007) et la revue
+ * de l'analyse avec ses listes et ses règles de détection (ADR-010).
+ */
+export type WorkspaceGuard = (workspaceId: string) => Promise<{ blocklist: string[]; review: (scan: UrlScan) => UrlScan }>;
 
 /**
  * Vérifie les URL de destination : pas de boucle vers Klio, liste noire du workspace, et
@@ -19,7 +23,7 @@ export class DestinationGuard {
         private readonly scanner: UrlAssessor,
         publicBaseUrl: string,
         private readonly logger?: Logger,
-        private readonly blocklistOf?: WorkspaceBlocklist,
+        private readonly workspaceGuard?: WorkspaceGuard,
     ) {
         this.ownHost = new URL(publicBaseUrl).host.toLowerCase();
     }
@@ -36,7 +40,8 @@ export class DestinationGuard {
         }
 
         // Liste noire du workspace : refus dès la création, sans attendre le premier clic.
-        const blocklist = workspaceId && this.blocklistOf ? await this.blocklistOf(workspaceId) : [];
+        const guard = workspaceId && this.workspaceGuard ? await this.workspaceGuard(workspaceId) : null;
+        const blocklist = guard?.blocklist ?? [];
         for (const raw of urls) {
             const host = new URL(raw).hostname.toLowerCase();
             const domain = blocklist.find((d) => matchesDomain(host, d));
@@ -47,7 +52,8 @@ export class DestinationGuard {
 
         let score = 0;
         for (const url of [...new Set(urls)]) {
-            const scan = await this.scanner.scan(url, { trigger: "link", timeoutMs: LINK_SCAN_TIMEOUT_MS, useCache: true });
+            const raw = await this.scanner.scan(url, { trigger: "link", timeoutMs: LINK_SCAN_TIMEOUT_MS, useCache: true });
+            const scan = guard ? guard.review(raw) : raw;
             score = Math.max(score, scan.score);
             if (scan.verdict === "BLOCK") {
                 throw new BusinessRuleError("UNSAFE_URL", "Destination flagged as unsafe", {

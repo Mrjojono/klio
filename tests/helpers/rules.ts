@@ -1,4 +1,13 @@
-import { loadDetectionRules } from "../../src/infrastructure/config/detectionRules";
+import fixture from "../fixtures/detection-rules.json";
+import { PlatformDetectionSchema } from "../../src/application/security/detectionSchemas";
+import type { DetectionSource } from "../../src/application/security/SecurityPolicies";
+import { EMPTY_WORKSPACE_DETECTION, type DetectionRules } from "../../src/domain/security/rules";
 
-/** Règles de détection livrées avec Klio (config/detection.json), comme en production. */
-export const rules = loadDetectionRules();
+/**
+ * Règles de détection des tests : mêmes valeurs que celles posées par la migration
+ * (vérifié par tests/integration/detectionRules.test.ts).
+ */
+export const rules: DetectionRules = PlatformDetectionSchema.parse(fixture);
+
+/** Source de règles sans base : règles communes seules, aucun ajout de workspace. */
+export const detection: DetectionSource = { current: () => rules, forWorkspace: async () => EMPTY_WORKSPACE_DETECTION };

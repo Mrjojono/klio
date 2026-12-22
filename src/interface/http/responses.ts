@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { WORKSPACE_ROLES } from "../../domain/entities/Account";
 import { SECURITY_MODES } from "../../domain/security/policy";
+import { DIMENSIONS, INTERVALS } from "../../domain/analytics";
 import { LinkStatus } from "../../domain/entities/Link";
 import { DEVICE_TYPES } from "../../domain/routing";
 
@@ -115,6 +116,8 @@ export const LinkResponse = z.object({
     shortUrl: z.string(),
     /** Domaine personnalisé (ADR-008) ; null : hôte principal. */
     domain: z.string().nullable(),
+    /** Dossier de classement ; null : non classé. */
+    folderId: z.string().nullable(),
     qrUrl: z.string(),
     targetUrl: z.string(),
     title: z.string().nullable(),
@@ -172,10 +175,12 @@ export const LinkStatsResponse = z.object({
         clicksRemaining: z.number().nullable(),
         createdAt: DateTime,
     }),
-    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(["hour", "day"]) }),
+    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) }),
     summary: z.object({
         clicks: z.number(),
         uniqueVisitors: z.number(),
+        /** Long period read from daily aggregates: visitors are summed day by day. */
+        uniqueVisitorsEstimated: z.boolean(),
         botClicks: z.number(),
         firstClickAt: NullableDate,
         lastClickAt: NullableDate,
@@ -325,10 +330,74 @@ export const AuditPageResponse = Page(
 
 const Bucket = z.object({ bucket: DateTime, clicks: z.number(), uniqueVisitors: z.number() });
 
+// --- Dossiers et campagnes marketing --------------------------------------------------
+
+export const FolderResponse = z.object({ id: z.string(), name: z.string(), linkCount: z.number().optional(), createdAt: DateTime });
+export const FolderListResponse = z.object({ items: z.array(FolderResponse) });
+
+export const MarketingCampaignResponse = z.object({
+    id: z.string(),
+    name: z.string(),
+    description: z.string().nullable(),
+    startsAt: NullableDate,
+    endsAt: NullableDate,
+    linkCount: z.number().optional(),
+    createdAt: DateTime,
+    updatedAt: DateTime,
+});
+export const MarketingCampaignPageResponse = Page(MarketingCampaignResponse);
+export const MarketingCampaignListResponse = z.object({ items: z.array(MarketingCampaignResponse) });
+
+const CampaignConversions = z.object({
+    totals: z.array(z.object({ type: z.string(), count: z.number(), currency: z.string().nullable(), amount: z.number() })),
+    leads: z.number(),
+    sales: z.number(),
+    leadRate: z.number(),
+    saleRate: z.number(),
+});
+const StatsRange = z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) });
+const Series = z.array(z.object({ bucket: DateTime, clicks: z.number(), uniqueVisitors: z.number() }));
+const Summary = z.object({
+    clicks: z.number(),
+    uniqueVisitors: z.number(),
+    uniqueVisitorsEstimated: z.boolean(),
+    botClicks: z.number(),
+    firstClickAt: NullableDate,
+    lastClickAt: NullableDate,
+});
+const TopLinkRow = z.object({ linkId: z.string(), code: z.string(), targetUrl: z.string(), clicks: z.number(), uniqueVisitors: z.number() });
+
+export const MarketingCampaignStatsResponse = z.object({
+    campaign: MarketingCampaignResponse,
+    range: StatsRange,
+    summary: Summary,
+    timeseries: Series,
+    conversions: CampaignConversions,
+    links: z.array(TopLinkRow),
+});
+
+export const MarketingCampaignCompareResponse = z.object({
+    range: StatsRange,
+    items: z.array(z.object({ campaign: MarketingCampaignResponse, summary: Summary, timeseries: Series, conversions: CampaignConversions })),
+});
+
+export const BreakdownPageResponse = z.object({
+    dimension: z.enum(DIMENSIONS),
+    items: z.array(z.object({ value: z.string(), clicks: z.number() })),
+    hasMore: z.boolean(),
+});
+
+export const TopLinkPageResponse = z.object({
+    items: z.array(z.object({ linkId: z.string(), code: z.string(), targetUrl: z.string(), clicks: z.number(), uniqueVisitors: z.number() })),
+    hasMore: z.boolean(),
+});
+
 export const OverviewResponse = z.object({
-    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(["hour", "day"]) }),
+    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) }),
     summary: LinkStatsResponse.shape.summary,
     previous: z.object({ clicks: z.number(), uniqueVisitors: z.number() }),
+    /** events: exact, from raw clicks; daily: from daily aggregates (long periods). */
+    source: z.enum(["events", "daily"]),
     timeseries: z.array(Bucket),
     links: z.object({ total: z.number(), active: z.number(), disabled: z.number(), expired: z.number(), blocked: z.number() }),
     topLinks: z.array(
@@ -549,6 +618,33 @@ export const SecurityPolicyResponse = z.object({
     updatedAt: NullableDate,
 });
 
+// --- Règles de détection (ADR-010) ---------------------------------------------------
+
+const BrandsResponse = z.record(z.string(), z.array(z.string()));
+export const DetectionRulesResponse = z.object({
+    /** Règles communes à toute la plateforme (modifiables par un administrateur de la plateforme). */
+    platform: z.object({
+        brands: BrandsResponse,
+        phishingWords: z.array(z.string()),
+        riskySuffixes: z.array(z.string()),
+        confusables: z.record(z.string(), z.string()),
+        shorteners: z.array(z.string()),
+        networks: z.object({ hosting: z.array(z.string()), mobile: z.array(z.string()) }),
+        scores: z.record(z.string(), z.number()),
+        limits: z.record(z.string(), z.number()),
+        updatedAt: NullableDate,
+    }),
+    /** Ajouts du workspace : ils s'ajoutent aux règles communes sans les modifier. */
+    workspace: z.object({
+        brands: BrandsResponse,
+        phishingWords: z.array(z.string()),
+        riskySuffixes: z.array(z.string()),
+        scores: z.record(z.string(), z.number()),
+        updatedAt: NullableDate,
+    }),
+    canEditPlatform: z.boolean(),
+});
+
 // --- Domaines personnalisés (ADR-008) ------------------------------------------------
 
 export const DomainResponse = z.object({
@@ -564,6 +660,11 @@ export const DomainResponse = z.object({
     dns: z.object({
         txt: z.object({ name: z.string(), value: z.string() }),
         cname: z.object({ name: z.string(), target: z.string() }),
+    }),
+    https: z.object({
+        managed: z.boolean().describe("true: Klio registers the domain with its host, which issues the certificate"),
+        status: z.enum(["attached", "pending", "error"]).nullable(),
+        error: z.string().nullable(),
     }),
 });
 export const DomainListResponse = z.object({ items: z.array(DomainResponse) });
