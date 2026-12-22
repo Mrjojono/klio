@@ -2,8 +2,8 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { anchorView } from "../../../application/anchors/Proofs";
 import type { Container } from "../../../container";
 import { NotFoundError } from "../../../domain/errors";
-import { AnchorPageResponse, AnchorResponse, AuditPageResponse, AuditProofResponse, QueuedResponse } from "../responses";
-import { AuditQuery, IdParams, PageQuery } from "../schemas";
+import { AnchorPageResponse, AnchorResponse, AuditPageResponse, AuditProofResponse, EvidenceResponse, QueuedResponse } from "../responses";
+import { AuditQuery, EvidenceQuery, IdParams, LinkParams, PageQuery } from "../schemas";
 
 export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
     const tags = ["anchoring"];
@@ -76,6 +76,20 @@ export function anchorRoutes(c: Container): FastifyPluginAsyncZod {
                 workspaceId: req.principal.workspaceId,
                 includePlatform: req.principal.superAdmin,
             }),
+        );
+
+        app.get(
+            "/links/:ref/evidence",
+            {
+                schema: {
+                    tags,
+                    summary: "Evidence report of a link: history and clicks with their proofs (klio-evidence/v1)",
+                    params: LinkParams,
+                    querystring: EvidenceQuery,
+                    response: { 200: EvidenceResponse },
+                },
+            },
+            async (req) => c.useCases.evidenceReport.execute(req.principal, req.params.ref, req.query),
         );
 
         app.get(

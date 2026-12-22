@@ -4,6 +4,7 @@
  *
  *   TEST_DATABASE_URL=postgresql://klio:klio@127.0.0.1:55432/klio_test REDIS_PORT=56379 bun test tests/integration
  */
+import { verifyEvidence } from "../../src/shared/evidence";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { loadEnv } from "../../src/config/env";
 import { createContainer, type Container } from "../../src/container";
@@ -292,6 +293,42 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         // Un lien sans publicStats n'expose rien.
         await create({ targetUrl: "https://example.com", alias: "private" });
         expect((await app.inject({ method: "GET", url: "/verify/private/report.json" })).statusCode).toBe(404);
+    });
+
+    it("rapport de preuves : historique et clics vérifiables, altération détectée", async () => {
+        const link = await create({ targetUrl: "https://example.com/before", alias: "evidence" });
+        await app.inject({ method: "PATCH", url: "/api/links/evidence", headers: auth, payload: { targetUrl: "https://example.com/after" } });
+        for (let i = 0; i < 3; i++) await click("evidence");
+        for (const job of jobs.jobs.filter((j) => j.name === "click.process")) {
+            await c.useCases.processClick.execute(job.payload as { clickId: string; ip: string });
+        }
+        await c.useCases.runAnchoring.execute(new Date(Date.now() + 5 * 60_000));
+        await click("evidence");
+
+        const get = async (query = "") => (await app.inject({ method: "GET", url: `/api/links/evidence/evidence${query}`, headers: auth }));
+        const report = (await get()).json();
+        expect(report).toMatchObject({
+            format: "klio-evidence/v1",
+            link: { code: "evidence", targetUrl: "https://example.com/after" },
+            registry: null,
+            summary: { clicks: 4, truncated: false, altered: 0, pending: 1, batchesOnChain: 0 },
+        });
+        expect(report.history.map((e: { kind: string }) => e.kind)).toEqual(["link.created", "link.updated"]);
+        expect(report.anchors.every((a: { batchIntact: boolean; onChain: null }) => a.batchIntact && a.onChain === null)).toBe(true);
+        // Le fichier se revérifie seul.
+        expect(verifyEvidence(report)).toMatchObject({ intact: report.summary.intact, altered: 0, pending: 1 });
+        expect(JSON.stringify(report)).not.toContain("127.0.0.1");
+
+        await c.prisma.clickEvent.update({ where: { id: report.clicks[0].clickId }, data: { countryCode: "ZZ" } });
+        const tampered = (await get()).json();
+        expect(tampered.summary.altered).toBe(1);
+        expect(tampered.clicks[0].verdict).toBe("altered");
+        expect((await get(`?to=${new Date(0).toISOString()}`)).json().summary.clicks).toBe(0);
+
+        const other = await c.prisma.workspace.create({ data: { name: "Other evidence", slug: `other-evidence-${link.id.slice(0, 8)}` } });
+        const hidden = await app.inject({ method: "GET", url: "/api/links/evidence/evidence", headers: { ...auth, "x-klio-workspace": other.id } });
+        expect(hidden.statusCode).toBe(404);
+        await c.prisma.workspace.delete({ where: { id: other.id } });
     });
 
     it("journalise les décisions de sécurité, les ancre et détecte toute modification", async () => {

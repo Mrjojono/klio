@@ -54,6 +54,7 @@
     "hh:compile": "hardhat compile",
     "hh:node": "hardhat node",
     "hh:deploy": "bun run scripts/deploy.ts",
-    "geo:download": "bun run scripts/geo-download.ts"
+    "geo:download": "bun run scripts/geo-download.ts",
+    "evidence:verify": "bun run scripts/verify-evidence.ts"
   }
 }

@@ -664,6 +664,56 @@ export const AuditProofResponse = z.object({
     anchor: AnchorResponse,
 });
 
+// --- Rapport de preuves (ADR-016) ---------------------------------------------------
+
+const Verification = z.enum(["intact", "altered", "pending"]);
+const Inclusion = z.object({ anchorId: z.string(), leaf: z.string(), leafIndex: z.number(), proof: z.array(z.string()) }).nullable();
+
+export const EvidenceResponse = z.object({
+    format: z.string(),
+    generatedAt: DateTime,
+    encodings: z.object({ click: z.string(), audit: z.string(), auditDigest: z.string(), merkle: z.string() }),
+    link: z.object({ code: z.string(), title: z.string().nullable(), targetUrl: z.string(), status: z.enum(LinkStatus), createdAt: DateTime }),
+    period: z.object({ from: DateTime, to: DateTime }),
+    registry: z.object({ chainId: z.number(), contractAddress: z.string() }).nullable(),
+    summary: z.object({
+        clicks: z.number(),
+        truncated: z.boolean(),
+        history: z.number(),
+        intact: z.number(),
+        altered: z.number(),
+        pending: z.number(),
+        batches: z.number(),
+        batchesOnChain: z.number(),
+    }),
+    anchors: z.array(AnchorResponse.extend({ batchIntact: z.boolean(), onChain: z.boolean().nullable() })),
+    clicks: z.array(
+        z.object({
+            clickId: z.string(),
+            linkCode: z.string(),
+            clickedAtMs: z.number(),
+            ipHash: z.string().nullable(),
+            countryCode: z.string().nullable(),
+            destinationUrl: z.string().nullable(),
+            isBot: z.boolean(),
+            inclusion: Inclusion,
+            verdict: Verification,
+        }),
+    ),
+    history: z.array(
+        z.object({
+            entryId: z.string(),
+            kind: z.string(),
+            subjectId: z.string(),
+            occurredAtMs: z.number(),
+            payload: z.record(z.string(), z.unknown()),
+            payloadDigest: z.string(),
+            inclusion: Inclusion,
+            verdict: Verification,
+        }),
+    ),
+});
+
 // --- Politique de sécurité (ADR-007) ------------------------------------------------
 
 export const SecurityPolicyResponse = z.object({

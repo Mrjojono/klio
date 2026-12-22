@@ -152,6 +152,11 @@ export const TopLinksQuery = OverviewQuery.omit({ interval: true, limit: true })
     offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
+export const EvidenceQuery = z.object({
+    from: IsoDate.optional().describe("Default: creation of the link"),
+    to: IsoDate.optional().describe("Default: now"),
+});
+
 export const ClicksQuery = z.object({
     limit: Limit(500, 100),
     cursor: z.string().optional(),

@@ -109,6 +109,8 @@ export interface IClickRepository {
     findAnchorable(enrichedBefore: Date, limit: number): Promise<ClickWithLinkCode[]>;
     findAnchoredByLink(linkId: string, query: PageQuery): Promise<Page<ClickWithLinkCode>>;
     countByLink(linkId: string): Promise<{ total: number; anchored: number }>;
+    /** Clics d'une période, les plus anciens d'abord, ancrés ou non (rapport de preuves). */
+    findByLinkBetween(linkId: string, period: { from: Date; to: Date }, limit: number): Promise<ClickEvent[]>;
 }
 
 export type NewAnchor = {
