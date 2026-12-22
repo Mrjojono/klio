@@ -12,7 +12,7 @@ import type {
 } from "../../domain/entities/Account";
 import { ConflictError } from "../../domain/errors";
 import type { IAccountRepository, NewApiKey, NewInvitation, NewUser, Page, PageQuery } from "../../domain/repositories";
-import { paginate } from "./mappers";
+import { isUniqueViolation, paginate } from "./mappers";
 
 function slugify(name: string): string {
     const base = name
@@ -23,10 +23,6 @@ function slugify(name: string): string {
         .replace(/^-+|-+$/g, "")
         .slice(0, 40);
     return base || "workspace";
-}
-
-function isUniqueViolation(err: unknown): boolean {
-    return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }
 
 export class PrismaAccountRepository implements IAccountRepository {

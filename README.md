@@ -17,7 +17,8 @@ Liens courts avec **traçage complet des clics** : chaque clic est enregistré (
 | Routage | Règles par pays / appareil / OS, tests A/B pondérés, transmission des paramètres de la requête |
 | Aperçus | Carte Open Graph personnalisée (titre, description, image) servie aux robots |
 | Conversions | Paramètre `klio_id` ajouté à la destination, API `POST /api/track/conversion` (leads, ventes, idempotente) |
-| Webhooks | `click.created`, `link.expired`, `link.disabled`, `conversion.created`, `webhook.test` ; signature [Standard Webhooks](https://www.standardwebhooks.com), réessais, historique, renvoi manuel |
+| Alertes de clics | Pic anormal sur un lien (10 dernières minutes contre les 7 derniers jours) : page « Click alerts », e-mail aux admins, webhook `link.click_spike`. Seuils par workspace (`PUT /api/workspace/click-alerts`). Rien n'est bloqué |
+| Webhooks | `click.created`, `link.expired`, `link.disabled`, `link.click_spike`, `conversion.created`, `webhook.test` ; signature [Standard Webhooks](https://www.standardwebhooks.com), réessais, historique, renvoi manuel |
 | Preuves | Lots horaires de clics en arbre de Merkle, racine publiée sur `KlioRegistry` (EVM), preuve par clic, détection de falsification en base, page publique `/verify/:code` |
 | Anti-phishing | Analyse de la destination **au moment du clic** (score 0-100 : laisser passer, avertir, bloquer), flux de menaces (OpenPhish, URLhaus, Safe Browsing), détection d'imitation de domaine, âge du domaine (RDAP), résolution des chaînes de redirections |
 | E-mail | Réécriture des liens des e-mails entrants (filtre Postfix), vérificateur `verif@` qui répond avec verdict, destination finale et captures d'écran |

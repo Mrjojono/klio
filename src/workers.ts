@@ -35,7 +35,11 @@ const workers = [
 
     new Worker(
         QUEUES.maintenance,
-        (job: Job) => (job.name === "analytics.rollup" ? c.useCases.rollupClicks.execute() : c.useCases.runMaintenance.execute()),
+        (job: Job) => {
+            if (job.name === "analytics.rollup") return c.useCases.rollupClicks.execute();
+            if (job.name === "analytics.spikes") return c.useCases.detectClickSpikes.execute();
+            return c.useCases.runMaintenance.execute();
+        },
         { connection },
     ),
 
@@ -99,6 +103,12 @@ await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler(
     "analytics-rollup",
     { every: env.ANALYTICS_ROLLUP_MINUTES * 60_000 },
     { name: "analytics.rollup", data: {} },
+);
+// Pics de clics : fenêtre glissante de dix minutes, relue toutes les deux minutes.
+await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler(
+    "click-spikes",
+    { every: 2 * 60_000 },
+    { name: "analytics.spikes", data: {} },
 );
 await c.bullmq!.queue(QUEUES.anchors).upsertJobScheduler(
     "anchoring",

@@ -332,6 +332,33 @@ export const AuditPageResponse = Page(
 
 const Bucket = z.object({ bucket: DateTime, clicks: z.number(), uniqueVisitors: z.number() });
 
+// --- Pics de clics (ADR-013) ----------------------------------------------------------
+
+export const ClickSpikeResponse = z.object({
+    id: z.string(),
+    link: z.object({ code: z.string(), title: z.string().nullable(), targetUrl: z.string() }),
+    startedAt: DateTime,
+    lastSeenAt: DateTime,
+    /** Null tant que le pic dure. */
+    endedAt: NullableDate,
+    /** Clics de la plus forte fenêtre de dix minutes, dont robots. */
+    peakClicks: z.number(),
+    peakBotClicks: z.number(),
+    /** Moyenne par dix minutes avant le pic. */
+    usualClicks: z.number(),
+    topCountry: z.string().nullable(),
+    topReferer: z.string().nullable(),
+    topNetwork: z.string().nullable(),
+    reviewedAt: NullableDate,
+});
+export const ClickSpikePageResponse = Page(ClickSpikeResponse);
+export const ClickAlertSettingsResponse = z.object({
+    enabled: z.boolean(),
+    factor: z.number(),
+    minClicks: z.number(),
+    emailAdmins: z.boolean(),
+});
+
 // --- Dossiers et campagnes marketing --------------------------------------------------
 
 export const FolderResponse = z.object({ id: z.string(), name: z.string(), linkCount: z.number().optional(), createdAt: DateTime });

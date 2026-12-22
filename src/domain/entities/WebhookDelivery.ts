@@ -9,6 +9,7 @@ export const WEBHOOK_EVENTS = [
     "link.expired",
     "link.disabled",
     "link.blocked",
+    "link.click_spike",
     "conversion.created",
     "webhook.test",
 ] as const;
