@@ -100,6 +100,15 @@ export class PrismaClickRepository implements IClickRepository {
         };
     }
 
+    async findByLinkBetween(linkId: string, { from, to }: { from: Date; to: Date }, limit: number): Promise<ClickEvent[]> {
+        const rows = await this.prisma.clickEvent.findMany({
+            where: { linkId, clickedAt: { gte: from, lte: to } },
+            orderBy: [{ clickedAt: "asc" }, { id: "asc" }],
+            take: limit,
+        });
+        return rows.map(toClick);
+    }
+
     async countByLink(linkId: string): Promise<{ total: number; anchored: number }> {
         const [total, anchored] = await Promise.all([
             this.prisma.clickEvent.count({ where: { linkId } }),

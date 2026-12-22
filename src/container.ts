@@ -1,4 +1,5 @@
 import { createHmac } from "node:crypto";
+import { BuildEvidenceReportUseCase } from "./application/anchors/EvidenceReport";
 import { PrismaClient } from "@prisma/client";
 import { Redis } from "ioredis";
 import pino from "pino";
@@ -346,6 +347,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
             repos.audit,
         ),
         getAuditProof: new GetAuditProofUseCase(repos.audit, repos.anchors, registry),
+        evidenceReport: new BuildEvidenceReportUseCase(repos.links, repos.clicks, repos.audit, repos.anchors, registry),
         watchRegistry: registryMonitor
             ? new WatchRegistryUseCase(
                   registryMonitor,
