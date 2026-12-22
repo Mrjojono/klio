@@ -5,6 +5,7 @@ import {
     type AnalyticsScope,
     type AnalyticsSummary,
     type BreakdownRow,
+    type ClickPlaces,
     type ConversionTotals,
     type Dimension,
     type IClickAnalytics,
@@ -29,7 +30,19 @@ const COLUMNS: Record<Dimension, string> = {
     asOrg: "asOrg",
     network: "network",
     utmSource: "utmSource",
+    utmMedium: "utmMedium",
+    utmCampaign: "utmCampaign",
 };
+
+/**
+ * Lieu d'un clic en une seule valeur (JSON), pour l'agréger comme une dimension :
+ * [code pays, pays, latitude, longitude, ville], ou [code pays, pays] sans position.
+ */
+const PLACE = Prisma.raw(`CASE
+    WHEN "latitude" IS NOT NULL AND "longitude" IS NOT NULL THEN jsonb_build_array("countryCode", "country", "latitude", "longitude", "city")::text
+    WHEN "countryCode" IS NOT NULL THEN jsonb_build_array("countryCode", "country")::text
+END`);
+type PlaceValue = [string | null, string | null, number?, number?, (string | null)?];
 
 const DAY_MS = 86_400_000;
 
@@ -41,6 +54,7 @@ const utcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(
  * - les clics bruts (ClickEvent) pour les périodes courtes, exacts à la seconde ;
  * - les agrégats quotidiens (ClickDaily, ClickDailyDimension) au-delà de `rollupAfterDays`,
  *   pour que les longues périodes restent rapides quel que soit le volume de clics.
+ * Un filtre par dimension impose les clics bruts : les agrégats ne croisent pas les dimensions.
  */
 export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     constructor(
@@ -49,7 +63,8 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     ) {}
 
     /** Les longues périodes, au jour près, se lisent dans les agrégats. */
-    private useRollups(range: AnalyticsRange, interval?: Interval): boolean {
+    private useRollups(scope: AnalyticsScope, range: AnalyticsRange, interval?: Interval): boolean {
+        if (scope.filters && Object.values(scope.filters).some((v) => v !== undefined)) return false;
         if (interval === "hour") return false;
         return range.to.getTime() - range.from.getTime() > this.rollupAfterDays * DAY_MS;
     }
@@ -66,6 +81,10 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
             parts.push(
                 Prisma.sql`${col("linkId")} IN (SELECT "linkId" FROM "MarketingCampaignLink" WHERE "campaignId" = ${scope.campaignId})`,
             );
+        }
+        for (const d of DIMENSIONS) {
+            const value = scope.filters?.[d];
+            if (value !== undefined) parts.push(Prisma.sql`COALESCE(${col(COLUMNS[d])}, 'unknown') = ${value}`);
         }
         return Prisma.join(parts, " AND ");
     }
@@ -103,7 +122,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     }
 
     async summary(scope: AnalyticsScope, range: AnalyticsRange): Promise<AnalyticsSummary> {
-        if (this.useRollups(range)) {
+        if (this.useRollups(scope, range)) {
             const query = this.prisma.$queryRaw<
                 { clicks: number; bot_clicks: number; first_day: Date | null; last_day: Date | null }[]
             >`
@@ -149,7 +168,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     }
 
     async timeseries(scope: AnalyticsScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]> {
-        if (this.useRollups(range, interval)) {
+        if (this.useRollups(scope, range, interval)) {
             const [buckets, visitors] = await Promise.all([
                 this.prisma.$queryRaw<{ bucket: Date; clicks: number }[]>`
                     SELECT date_trunc(${interval}, "day"::timestamp) AS bucket,
@@ -176,7 +195,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     }
 
     async breakdown(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset = 0): Promise<BreakdownRow[]> {
-        if (this.useRollups(range)) {
+        if (this.useRollups(scope, range)) {
             return this.prisma.$queryRaw<BreakdownRow[]>`
                 SELECT "value", SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks
                 FROM "ClickDailyDimension"
@@ -193,6 +212,69 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
             GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT ${limit} OFFSET ${offset}`;
     }
 
+    async breakdowns<D extends Dimension>(scope: AnalyticsScope, range: AnalyticsRange, dimensions: readonly D[], limit: number): Promise<Record<D, BreakdownRow[]>> {
+        const rows = this.useRollups(scope, range)
+            ? await this.prisma.$queryRaw<(BreakdownRow & { dimension: D })[]>`
+                SELECT "dimension", "value", clicks FROM (
+                    SELECT "dimension", "value", SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks,
+                           ROW_NUMBER() OVER (PARTITION BY "dimension"
+                               ORDER BY SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END) DESC, "value") AS rank
+                    FROM "ClickDailyDimension"
+                    WHERE ${this.days(scope, range)} AND "dimension" IN (${Prisma.join([...dimensions])})
+                    GROUP BY 1, 2
+                    HAVING SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END) > 0
+                ) r WHERE rank <= ${limit} ORDER BY "dimension", rank`
+            : await this.rawBreakdowns(scope, range, dimensions, limit);
+        const out = Object.fromEntries(dimensions.map((d) => [d, [] as BreakdownRow[]])) as Record<D, BreakdownRow[]>;
+        for (const { dimension, value, clicks } of rows) out[dimension].push({ value, clicks });
+        return out;
+    }
+
+    /** GROUPING SETS : un seul parcours des clics pour toutes les dimensions. */
+    private rawBreakdowns<D extends Dimension>(scope: AnalyticsScope, range: AnalyticsRange, dimensions: readonly D[], limit: number) {
+        const name = (i: number) => Prisma.raw(`d${i}`);
+        const list = (item: (d: D, i: number) => Prisma.Sql, sep = ", ") => Prisma.join(dimensions.map(item), sep);
+        return this.prisma.$queryRaw<(BreakdownRow & { dimension: D })[]>`
+            SELECT dimension, value, clicks FROM (
+                SELECT g.*, ROW_NUMBER() OVER (PARTITION BY dimension ORDER BY clicks DESC, value) AS rank
+                FROM (
+                    SELECT CASE ${list((d, i) => Prisma.sql`WHEN GROUPING(${name(i)}) = 0 THEN ${d}`, " ")} END AS dimension,
+                           COALESCE(${list((_, i) => Prisma.sql`${name(i)}`)}) AS value,
+                           COUNT(*)::int AS clicks
+                    FROM (
+                        SELECT ${list((d, i) => Prisma.sql`COALESCE(${Prisma.raw(`"${COLUMNS[d]}"`)}, 'unknown') AS ${name(i)}`)}
+                        FROM "ClickEvent" WHERE ${this.events(scope, range)}
+                    ) c
+                    GROUP BY GROUPING SETS (${list((_, i) => Prisma.sql`(${name(i)})`)})
+                ) g
+            ) r WHERE rank <= ${limit} ORDER BY dimension, rank`;
+    }
+
+    async places(scope: AnalyticsScope, range: AnalyticsRange, limit: number): Promise<ClickPlaces> {
+        const counts = this.useRollups(scope, range)
+            ? Prisma.sql`
+                SELECT "value", SUM(CASE WHEN ${range.includeBots} THEN "clicks" ELSE "humanClicks" END)::int AS clicks
+                FROM "ClickDailyDimension" WHERE ${this.days(scope, range)} AND "dimension" = 'place' GROUP BY 1`
+            : Prisma.sql`
+                SELECT COALESCE(${PLACE}, 'unknown') AS value, COUNT(*)::int AS clicks
+                FROM "ClickEvent" WHERE ${this.events(scope, range)} GROUP BY 1`;
+        // « unknown » passe en premier : il ne prend la place d'aucun lieu.
+        const rows = await this.prisma.$queryRaw<{ value: string; clicks: number; total: number }[]>`
+            SELECT "value", clicks, (SUM(clicks) OVER ())::int AS total FROM (${counts}) c
+            WHERE clicks > 0 ORDER BY ("value" = 'unknown') DESC, clicks DESC, "value" LIMIT ${limit + 2}`;
+        const unlocated = rows[0]?.value === "unknown" ? rows[0].clicks : 0;
+        const known = rows.filter((r) => r.value !== "unknown");
+        return {
+            places: known.slice(0, limit).map(({ value, clicks }) => {
+                const [countryCode, country, latitude = null, longitude = null, city = null] = JSON.parse(value) as PlaceValue;
+                return { countryCode, country, city, latitude, longitude, clicks };
+            }),
+            located: (rows[0]?.total ?? 0) - unlocated,
+            unlocated,
+            hasMore: known.length > limit,
+        };
+    }
+
     async conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]> {
         // Les conversions sont peu nombreuses : toujours lues directement.
         return this.prisma.$queryRaw<ConversionTotals[]>`
@@ -205,7 +287,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     }
 
     async topLinks(scope: AnalyticsScope, range: AnalyticsRange, limit: number, offset = 0): Promise<TopLinkRow[]> {
-        if (this.useRollups(range)) {
+        if (this.useRollups(scope, range)) {
             const top = await this.prisma.$queryRaw<Omit<TopLinkRow, "uniqueVisitors">[]>`
                 SELECT d."linkId", l."code", l."targetUrl",
                        SUM(CASE WHEN ${range.includeBots} THEN d."clicks" ELSE d."humanClicks" END)::int AS clicks
@@ -247,7 +329,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
         const start = utcDay(day);
         const end = new Date(start.getTime() + DAY_MS);
         const dims = Prisma.join(
-            DIMENSIONS.map((d) => Prisma.sql`(${d}, c.${Prisma.raw(`"${COLUMNS[d]}"`)})`),
+            [...DIMENSIONS.map((d) => Prisma.sql`(${d}, c.${Prisma.raw(`"${COLUMNS[d]}"`)})`), Prisma.sql`('place', ${PLACE})`],
             ", ",
         );
         await this.prisma.$transaction([

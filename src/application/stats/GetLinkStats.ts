@@ -86,12 +86,12 @@ export class GetLinkStatsUseCase {
         const limit = input.breakdownLimit ?? 10;
         const scope = { workspaceId: link.workspaceId, linkId: link.id };
 
-        const [summary, series, conversions, webhooks, ...breakdowns] = await Promise.all([
+        const [summary, series, conversions, webhooks, breakdowns] = await Promise.all([
             this.analytics.summary(scope, range),
             this.analytics.timeseries(scope, range, interval),
             this.analytics.conversions(scope, range),
             this.webhooks.statsByLink(link.id),
-            ...DIMENSIONS.map((d) => this.analytics.breakdown(scope, range, d, limit)),
+            this.analytics.breakdowns(scope, range, DIMENSIONS, limit),
         ]);
 
         const leads = conversions.filter((c) => c.type === "LEAD").reduce((n, c) => n + c.count, 0);
@@ -110,10 +110,7 @@ export class GetLinkStatsUseCase {
             range: { ...range, interval },
             summary,
             timeseries: fillGaps(series, from, to, interval),
-            breakdowns: Object.fromEntries(DIMENSIONS.map((d, i) => [d, breakdowns[i]])) as Record<
-                Dimension,
-                BreakdownRow[]
-            >,
+            breakdowns,
             conversions: {
                 totals: conversions,
                 leads,

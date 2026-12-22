@@ -239,4 +239,85 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         for (const row of [...top, ...days]) expect(Math.abs(row.uniqueVisitors - 20)).toBeLessThanOrEqual(1);
         expect(await c.repos.analytics.breakdown(scope, range, "utmSource", 10)).toEqual([{ value: "unknown", clicks: 200 }]);
     });
+
+    it("carte : lieux, pays seul, clics non situés, agrégats sur une longue période", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/m", alias: `map-${run}` })).json();
+        const at = new Date(Date.now() - 2 * DAY);
+        const add = (n: number, extra: object) =>
+            c.prisma.clickEvent.createMany({ data: Array.from({ length: n }, () => ({ linkId: link.id, userAgent: "t", clickedAt: at, ...extra })) });
+        const lome = { country: "Togo", countryCode: "TG", city: "Lomé", latitude: 6.1, longitude: 1.2 };
+        await add(5, lome);
+        await add(3, { country: "France", countryCode: "FR", city: "Paris" });
+        await add(2, { country: "France", countryCode: "FR" });
+        await add(4, {});
+        await add(1, { ...lome, isBot: true });
+        const base = `/api/analytics/places?linkId=${link.id}`;
+        const togo = { ...lome, clicks: 5 };
+        const france = { country: "France", countryCode: "FR", city: null, latitude: null, longitude: null, clicks: 5 };
+        const expected = { places: expect.arrayContaining([togo, france]), located: 10, unlocated: 4, hasMore: false };
+
+        const recent = (await get(base)).json();
+        expect(recent).toEqual(expected);
+        expect(recent.places).toHaveLength(2);
+        expect((await get(`${base}&includeBots=true`)).json().located).toBe(11);
+        const filtered = (await get(`${base}&country=Togo`)).json();
+        expect(filtered).toEqual({ places: [togo], located: 5, unlocated: 0, hasMore: false });
+        expect((await get(`${base}&limit=1`)).json()).toMatchObject({ places: [{ clicks: 5 }], located: 10, unlocated: 4, hasMore: true });
+
+        await c.repos.analytics.rebuildDay(at);
+        const long = (await get(`${base}&from=${new Date(Date.now() - 90 * DAY).toISOString()}`)).json();
+        expect(long).toEqual(expected);
+    });
+
+    it("filtres cumulés, comparaison à la période précédente, export CSV", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/f", alias: `filt-${run}` })).json();
+        const now = Date.now();
+        const add = (n: number, ageDays: number, extra: object) =>
+            c.prisma.clickEvent.createMany({
+                data: Array.from({ length: n }, (_, i) => ({ linkId: link.id, userAgent: "t", ipHash: `h${i}`, clickedAt: new Date(now - ageDays * DAY), ...extra })),
+            });
+        await add(5, 1, { country: "France", device: "mobile", utmMedium: "email", utmCampaign: "=winter" });
+        await add(3, 1, { country: "France", device: "desktop" });
+        await add(4, 1, { country: "Togo", device: "mobile" });
+        await add(2, 1, { device: "mobile", isBot: true, country: "France" });
+        await add(6, 9, { country: "France", device: "mobile" });
+        const base = `linkId=${link.id}`;
+
+        const all = (await get(`/api/overview?${base}`)).json();
+        expect(all.summary.clicks).toBe(12);
+        expect(all.breakdowns.country).toEqual([{ value: "France", clicks: 8 }, { value: "Togo", clicks: 4 }]);
+        expect(all.breakdowns.utmMedium).toEqual([{ value: "unknown", clicks: 7 }, { value: "email", clicks: 5 }]);
+        // Une lecture groupée donne la même chose que dimension par dimension.
+        for (const d of ["country", "device", "utmMedium", "utmCampaign", "browser"]) {
+            const one = (await get(`/api/analytics/breakdown?${base}&dimension=${d}`)).json();
+            expect(all.breakdowns[d]).toEqual(one.items);
+        }
+
+        const both = (await get(`/api/overview?${base}&country=France&device=mobile`)).json();
+        expect(both.summary).toMatchObject({ clicks: 5, uniqueVisitors: 5, botClicks: 2 });
+        expect(both.previous.clicks).toBe(6);
+        expect(both.breakdowns.device).toEqual([{ value: "mobile", clicks: 5 }]);
+        expect(both.topLinks).toMatchObject([{ code: `filt-${run}`, clicks: 5 }]);
+        const sum = (s: { clicks: number }[]) => s.reduce((n, b) => n + b.clicks, 0);
+        expect(sum(both.timeseries)).toBe(5);
+        expect(sum(both.previousTimeseries)).toBe(6);
+        expect((await get(`/api/overview?${base}&utmMedium=unknown`)).json().summary.clicks).toBe(7);
+        expect((await get(`/api/overview?${base}&country=${encodeURIComponent("' OR 1=1 --")}`)).json().summary.clicks).toBe(0);
+
+        // Longue période : les agrégats sans filtre, les clics bruts avec.
+        for (const age of [1, 9]) await c.repos.analytics.rebuildDay(new Date(now - age * DAY));
+        const from = new Date(now - 90 * DAY).toISOString();
+        const long = (await get(`/api/overview?${base}&from=${from}`)).json();
+        expect(long.source).toBe("daily");
+        expect(long.breakdowns.country).toEqual([{ value: "France", clicks: 14 }, { value: "Togo", clicks: 4 }]);
+        expect(long.breakdowns.utmCampaign).toContainEqual({ value: "=winter", clicks: 5 });
+        const filtered = (await get(`/api/overview?${base}&from=${from}&country=France`)).json();
+        expect(filtered).toMatchObject({ source: "events", summary: { clicks: 14 } });
+
+        const csv = await get(`/api/analytics/breakdown.csv?${base}&dimension=utmCampaign&country=France`);
+        expect(csv.headers["content-type"]).toContain("text/csv");
+        expect(csv.body.split("\n")[0]).toBe("utmCampaign,clicks");
+        // Pas de formule exécutable dans un tableur.
+        expect(csv.body).not.toMatch(/^=winter/m);
+    });
 });
