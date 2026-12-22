@@ -1,5 +1,5 @@
 import { Readable } from "node:stream";
-import { csvCell } from "../csv";
+import { csvCell, csvLine } from "../csv";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { CLICKS_CHANNEL } from "../../../application/clicks/ProcessClick";
 import { resolveLink } from "../../../application/links/resolveLink";
@@ -7,8 +7,9 @@ import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
 import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse, TopLinkPageResponse } from "../responses";
+import { DIMENSIONS, type AnalyticsFilters } from "../../../domain/analytics";
 import { resolveRange } from "../../../application/stats/GetLinkStats";
-import { BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, StatsQuery, TopLinksQuery } from "../schemas";
+import { BreakdownExportQuery, BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, StatsQuery, TopLinksQuery } from "../schemas";
 
 const CSV_COLUMNS = [
     "id",
@@ -46,6 +47,15 @@ const CSV_COLUMNS = [
 const WEEK_MS = 7 * 86_400_000;
 
 /** Période d'une requête de statistiques (7 derniers jours par défaut), validée. */
+type ScopeQuery = AnalyticsFilters & { folderId?: string; campaignId?: string; linkId?: string };
+
+/** Périmètre d'une requête : toujours le workspace de l'appelant, puis dossier, campagne, lien et filtres. */
+function analyticsScope(workspaceId: string, q: ScopeQuery) {
+    const filters: AnalyticsFilters = {};
+    for (const d of DIMENSIONS) if (q[d] !== undefined) filters[d] = q[d];
+    return { workspaceId, folderId: q.folderId, campaignId: q.campaignId, linkId: q.linkId, filters };
+}
+
 function statsRange(q: { from?: Date; to?: Date; includeBots: boolean }) {
     const to = q.to ?? new Date();
     const { from } = resolveRange(q.from ?? new Date(to.getTime() - WEEK_MS), to);
@@ -66,9 +76,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             },
             async (req) =>
                 c.useCases.getOverview.execute({
-                    workspaceId: req.principal.workspaceId,
-                    folderId: req.query.folderId,
-                    campaignId: req.query.campaignId,
+                    ...analyticsScope(req.principal.workspaceId, req.query),
                     from: req.query.from,
                     to: req.query.to,
                     interval: req.query.interval,
@@ -88,16 +96,29 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => {
-                const { dimension, limit, offset, linkId, folderId, campaignId } = req.query;
+                const { dimension, limit, offset } = req.query;
                 const range = statsRange(req.query);
                 const rows = await c.repos.analytics.breakdown(
-                    { workspaceId: req.principal.workspaceId, linkId, folderId, campaignId },
+                    analyticsScope(req.principal.workspaceId, req.query),
                     range,
                     dimension,
                     limit + 1,
                     offset,
                 );
                 return { dimension, items: rows.slice(0, limit), hasMore: rows.length > limit };
+            },
+        );
+
+        app.get(
+            "/analytics/breakdown.csv",
+            { schema: { tags: ["stats"], summary: "One dimension as CSV (first 10,000 values)", querystring: BreakdownExportQuery } },
+            async (req, reply) => {
+                const { dimension } = req.query;
+                const rows = await c.repos.analytics.breakdown(analyticsScope(req.principal.workspaceId, req.query), statsRange(req.query), dimension, 10_000);
+                return reply
+                    .type("text/csv; charset=utf-8")
+                    .header("content-disposition", `attachment; filename="klio-${dimension}.csv"`)
+                    .send(csvLine([dimension, "clicks"]) + rows.map((r) => csvLine([r.value, r.clicks])).join(""));
             },
         );
 
@@ -112,9 +133,9 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => {
-                const { limit, offset, folderId, campaignId } = req.query;
+                const { limit, offset } = req.query;
                 const rows = await c.repos.analytics.topLinks(
-                    { workspaceId: req.principal.workspaceId, folderId, campaignId },
+                    analyticsScope(req.principal.workspaceId, req.query),
                     statsRange(req.query),
                     limit + 1,
                     offset,

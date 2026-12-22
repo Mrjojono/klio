@@ -201,6 +201,8 @@ export const LinkStatsResponse = z.object({
         asOrg: Breakdown,
         network: Breakdown,
         utmSource: Breakdown,
+        utmMedium: Breakdown,
+        utmCampaign: Breakdown,
     }),
     conversions: z.object({
         totals: z.array(z.object({ type: z.string(), count: z.number(), currency: z.string().nullable(), amount: z.number() })),
@@ -428,20 +430,14 @@ export const OverviewResponse = z.object({
     /** events: exact, from raw clicks; daily: from daily aggregates (long periods). */
     source: z.enum(["events", "daily"]),
     timeseries: z.array(Bucket),
+    /** Previous period of the same length: overlays `timeseries` by position. */
+    previousTimeseries: z.array(Bucket),
     links: z.object({ total: z.number(), active: z.number(), disabled: z.number(), expired: z.number(), blocked: z.number() }),
     topLinks: z.array(
         z.object({ linkId: z.string(), code: z.string(), targetUrl: z.string(), clicks: z.number(), uniqueVisitors: z.number() }),
     ),
-    breakdowns: z.object({
-        country: Breakdown,
-        device: Breakdown,
-        browser: Breakdown,
-        os: Breakdown,
-        refererHost: Breakdown,
-        language: Breakdown,
-        asOrg: Breakdown,
-        network: Breakdown,
-    }),
+    /** Premières valeurs de chaque dimension. */
+    breakdowns: LinkStatsResponse.shape.breakdowns,
 });
 
 /** Tâche mise en file (202). */

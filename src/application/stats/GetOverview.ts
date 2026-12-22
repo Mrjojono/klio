@@ -1,4 +1,4 @@
-import type { IClickAnalytics, Interval } from "../../domain/analytics";
+import { DIMENSIONS, type AnalyticsFilters, type IClickAnalytics, type Interval } from "../../domain/analytics";
 import { fillGaps, resolveRange } from "./GetLinkStats";
 
 export type GetOverviewInput = {
@@ -6,6 +6,8 @@ export type GetOverviewInput = {
     /** Restreint aux liens d'un dossier ou d'une campagne marketing. */
     folderId?: string;
     campaignId?: string;
+    linkId?: string;
+    filters?: AnalyticsFilters;
     from?: Date;
     to?: Date;
     interval?: Interval;
@@ -14,7 +16,6 @@ export type GetOverviewInput = {
 };
 
 const DAY = 86_400_000;
-const OVERVIEW_DIMENSIONS = ["country", "device", "browser", "os", "refererHost", "language", "asOrg", "network"] as const;
 
 /** Statistiques de tous les liens : tableau de bord et page Analytics de la console. */
 export class GetOverviewUseCase {
@@ -26,15 +27,16 @@ export class GetOverviewUseCase {
         // Période précédente de même durée : sert aux variations (« +12 % »).
         const previous = { ...range, from: new Date(from.getTime() - (to.getTime() - from.getTime())), to: from };
         const limit = input.limit ?? 10;
-        const scope = { workspaceId: input.workspaceId, folderId: input.folderId, campaignId: input.campaignId };
+        const scope = { workspaceId: input.workspaceId, folderId: input.folderId, campaignId: input.campaignId, linkId: input.linkId, filters: input.filters };
 
-        const [summary, previousSummary, series, links, topLinks, ...breakdowns] = await Promise.all([
+        const [summary, previousSummary, series, previousSeries, links, topLinks, breakdowns] = await Promise.all([
             this.analytics.summary(scope, range),
             this.analytics.summary(scope, previous),
             this.analytics.timeseries(scope, range, interval),
+            this.analytics.timeseries(scope, previous, interval),
             this.analytics.linkStatusCounts(input.workspaceId),
             this.analytics.topLinks(scope, range, limit),
-            ...OVERVIEW_DIMENSIONS.map((d) => this.analytics.breakdown(scope, range, d, limit)),
+            this.analytics.breakdowns(scope, range, DIMENSIONS, limit),
         ]);
 
         return {
@@ -43,6 +45,8 @@ export class GetOverviewUseCase {
             previous: { clicks: previousSummary.clicks, uniqueVisitors: previousSummary.uniqueVisitors },
             source: summary.uniqueVisitorsEstimated ? ("daily" as const) : ("events" as const),
             timeseries: fillGaps(series, from, to, interval),
+            /** Même durée, juste avant : se superpose à `timeseries` par position. */
+            previousTimeseries: fillGaps(previousSeries, previous.from, previous.to, interval),
             links: {
                 total: Object.values(links).reduce((n, c) => n + c, 0),
                 active: links.ACTIVE ?? 0,
@@ -51,10 +55,7 @@ export class GetOverviewUseCase {
                 blocked: links.BLOCKED ?? 0,
             },
             topLinks,
-            breakdowns: Object.fromEntries(OVERVIEW_DIMENSIONS.map((d, i) => [d, breakdowns[i]!])) as Record<
-                (typeof OVERVIEW_DIMENSIONS)[number],
-                { value: string; clicks: number }[]
-            >,
+            breakdowns,
         };
     }
 }

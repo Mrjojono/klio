@@ -120,19 +120,29 @@ export const StatsQuery = z.object({
     limit: Limit(50, 10),
 });
 
-/** Statistiques du workspace, restreintes au besoin à un dossier ou une campagne marketing. */
+/** Filtres cumulables, un par dimension : `?country=France&device=mobile`. « unknown » : donnée absente. */
+const FilterValue = z.string().min(1).max(500).optional();
+export const DimensionFilters = z.object(
+    Object.fromEntries(DIMENSIONS.map((d) => [d, FilterValue])) as Record<(typeof DIMENSIONS)[number], typeof FilterValue>,
+);
+
+/** Statistiques du workspace, restreintes au besoin à un dossier, une campagne ou un lien, et filtrées. */
 export const OverviewQuery = StatsQuery.extend({
+    ...DimensionFilters.shape,
     folderId: z.uuid().optional(),
     campaignId: z.uuid().optional(),
+    linkId: z.uuid().optional(),
 });
 
 /** Répartition complète d'une dimension, page par page (« voir tout »). */
 export const BreakdownQuery = OverviewQuery.omit({ interval: true, limit: true }).extend({
     dimension: z.enum(DIMENSIONS),
-    linkId: z.uuid().optional(),
     limit: Limit(100, 50),
     offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
+
+/** Même répartition en fichier : les 10 000 premières valeurs. */
+export const BreakdownExportQuery = BreakdownQuery.omit({ limit: true, offset: true });
 
 export const TopLinksQuery = OverviewQuery.omit({ interval: true, limit: true }).extend({
     limit: Limit(100, 50),
