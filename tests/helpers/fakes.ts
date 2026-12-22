@@ -13,9 +13,9 @@ import {
     type WorkspaceRole,
     type WorkspaceWithRole,
 } from "../../src/domain/entities/Account";
-import { Link, LinkStatus, type LinkProps } from "../../src/domain/entities/Link";
+import { Link, LinkStatus, type LinkPatch, type LinkProps } from "../../src/domain/entities/Link";
 import { DeliveryStatus, type WebhookDelivery } from "../../src/domain/entities/WebhookDelivery";
-import { ConflictError } from "../../src/domain/errors";
+import { ConflictError, NotFoundError } from "../../src/domain/errors";
 import type {
     CountedClickResult,
     IAccountRepository,
@@ -47,6 +47,7 @@ export function makeLink(overrides: Partial<LinkProps> = {}): Link {
         publicStats: false,
         securityMode: null,
         domainHost: null,
+        folderId: null,
         expiresAt: null,
         maxClicks: null,
         clickCount: 0,
@@ -86,9 +87,13 @@ export class InMemoryLinks implements ILinkRepository {
     async findByCode(code: string) {
         return [...this.byId.values()].find((l) => l.code === code) ?? null;
     }
-    async update(link: Link) {
-        this.byId.set(link.id, link);
-        return link;
+    async update(link: Link, patch: LinkPatch) {
+        const current = this.byId.get(link.id);
+        if (!current) throw new NotFoundError("Link");
+        if (patch.status !== undefined && current.status !== link.status) throw new ConflictError("LINK_CHANGED", "changed");
+        const updated = current.with(patch);
+        this.byId.set(link.id, updated);
+        return updated;
     }
     async delete(id: string) {
         this.byId.delete(id);

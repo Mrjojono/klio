@@ -266,9 +266,10 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
 
         const later = new Date(Date.now() + 5 * 60_000);
         const result = await c.useCases.runAnchoring.execute(later);
-        // 5 clics + les analyses de sécurité (cache désactivé ici : une par clic et une à la création).
+        // 5 clics + le journal : les analyses de sécurité (cache désactivé ici : une par clic et
+        // une à la création) et la création du lien (historique).
         expect(result.created?.leafCount).toBe(5 + result.created!.auditCount);
-        expect(result.created?.auditCount).toBe(6);
+        expect(result.created?.auditCount).toBe(7);
 
         const report = (await app.inject({ method: "GET", url: "/verify/proof/report.json" })).json();
         expect(report.totals).toMatchObject({ clicks: 5, anchoredClicks: 5 });
@@ -303,14 +304,15 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(blocked.statusCode).toBe(200);
 
         const log = (await app.inject({ method: "GET", url: `/api/audit?subjectId=${link.id}`, headers: auth })).json();
-        expect(log.items.map((e: { kind: string }) => e.kind)).toEqual(["link.blocked"]);
-        const entry = log.items[0];
+        // Historique du lien (le plus récent d'abord) : création, modification, blocage.
+        expect(log.items.map((e: { kind: string }) => e.kind).sort()).toEqual(["link.blocked", "link.created", "link.updated"]);
+        const entry = log.items.find((e: { kind: string }) => e.kind === "link.blocked");
         expect(entry.anchored).toBe(false);
         const early = await app.inject({ method: "GET", url: `/api/audit/${entry.id}/proof`, headers: auth });
         expect(early.json() as unknown).toMatchObject({ error: { code: "NOT_ANCHORED_YET" } });
 
         const anchored = await c.useCases.runAnchoring.execute(new Date(Date.now() + 5 * 60_000));
-        expect(anchored.created?.auditCount).toBe(2); // analyse à la création + blocage manuel
+        expect(anchored.created?.auditCount).toBe(4); // analyse à la création, création, modification, blocage manuel
 
         const proof = (await app.inject({ method: "GET", url: `/api/audit/${entry.id}/proof`, headers: auth })).json();
         expect(proof).toMatchObject({ payloadIntact: true, entryIntact: true, validProof: true, onChain: null });

@@ -3,7 +3,9 @@ import type { Scope } from "../../domain/entities/Account";
 import type { SecurityMode } from "../../domain/security/policy";
 import { Link, LinkStatus } from "../../domain/entities/Link";
 import { BusinessRuleError, ConflictError } from "../../domain/errors";
-import type { ILinkRepository } from "../../domain/repositories";
+import type { ILinkFolderRepository, ILinkRepository } from "../../domain/repositories";
+import type { AuditLog } from "../audit/AuditLog";
+import { actorOf, usableFolder } from "./linkHistory";
 import { routingUrls, type RoutingConfig } from "../../domain/routing";
 import type { IPasswordHasher, IWebhookUrlPolicy } from "../../domain/services";
 import { ALIAS_PATTERN, isReservedCode, randomCode } from "../../shared/code";
@@ -26,6 +28,8 @@ export type CreateLinkInput = {
     securityMode?: SecurityMode | null;
     /** Domaine personnalisé vérifié du workspace (ADR-008). */
     domain?: string | null;
+    /** Dossier du workspace ; null : non classé. */
+    folderId?: string | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     webhookUrl?: string | null;
@@ -52,6 +56,8 @@ export class CreateLinkUseCase {
         private readonly webhookPolicy: IWebhookUrlPolicy,
         private readonly passwords: IPasswordHasher,
         private readonly domains: DomainChecker | null = null,
+        private readonly folders: ILinkFolderRepository | null = null,
+        private readonly audit: AuditLog | null = null,
     ) {}
 
     async execute(input: CreateLinkInput, scope: Scope, now = new Date()): Promise<CreateLinkResult> {
@@ -95,6 +101,7 @@ export class CreateLinkUseCase {
             publicStats: input.publicStats ?? false,
             securityMode: input.securityMode ?? null,
             domainHost: await usableDomain(this.domains, input.domain, scope),
+            folderId: await usableFolder(this.folders, input.folderId, scope),
             expiresAt: input.expiresAt ?? null,
             maxClicks: input.maxClicks ?? null,
             clickCount: 0,
@@ -112,6 +119,7 @@ export class CreateLinkUseCase {
         if (input.alias !== undefined) {
             try {
                 const link = await this.links.create(new Link({ ...base, code: input.alias }));
+                await this.recordCreated(link, scope, now);
                 return { link, generatedWebhookSecret };
             } catch (err) {
                 if (err instanceof ConflictError) {
@@ -125,11 +133,22 @@ export class CreateLinkUseCase {
         for (let attempt = 0; attempt < MAX_CODE_ATTEMPTS; attempt++) {
             try {
                 const link = await this.links.create(new Link({ ...base, code: randomCode(CODE_LENGTH) }));
+                await this.recordCreated(link, scope, now);
                 return { link, generatedWebhookSecret };
             } catch (err) {
                 if (!(err instanceof ConflictError)) throw err;
             }
         }
         throw new Error("Unable to generate a unique code");
+    }
+
+    /** Historique du lien (journal d'audit) : création, avec son auteur. */
+    private recordCreated(link: Link, scope: Scope, now: Date) {
+        return this.audit?.record(
+            "link.created",
+            { type: "link", id: link.id, workspaceId: link.workspaceId },
+            { code: link.code, targetUrl: link.targetUrl, folderId: link.folderId, ...actorOf(scope) },
+            now,
+        );
     }
 }

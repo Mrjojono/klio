@@ -21,14 +21,12 @@ export class ConfigureWebhookUseCase {
         await this.policy.assertAllowed(url);
 
         const generatedSecret = secret ? null : generateWebhookSecret();
-        const updated = await this.links.update(
-            link.with({ webhookUrl: url, webhookSecret: secret || generatedSecret }),
-        );
+        const updated = await this.links.update(link, { webhookUrl: url, webhookSecret: secret || generatedSecret });
         return { link: updated, generatedSecret };
     }
 
     async remove(ref: string, scope: Scope): Promise<Link> {
         const link = await resolveLink(this.links, ref, scope);
-        return this.links.update(link.with({ webhookUrl: null, webhookSecret: null }));
+        return this.links.update(link, { webhookUrl: null, webhookSecret: null });
     }
 }

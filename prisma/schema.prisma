@@ -31,15 +31,17 @@ model Workspace {
   slug      String   @unique
   createdAt DateTime @default(now())
 
-  memberships    Membership[]
-  apiKeys        ApiKey[]
-  invitations    Invitation[]
-  links          Link[]
-  campaigns      PhishingCampaign[]
-  auditEntries   AuditEntry[]
-  securityPolicy SecurityPolicy?
-  detectionRules DetectionRules?
-  domains        Domain[]
+  memberships        Membership[]
+  apiKeys            ApiKey[]
+  invitations        Invitation[]
+  links              Link[]
+  campaigns          PhishingCampaign[]
+  auditEntries       AuditEntry[]
+  securityPolicy     SecurityPolicy?
+  detectionRules     DetectionRules?
+  folders            LinkFolder[]
+  marketingCampaigns MarketingCampaign[]
+  domains            Domain[]
 }
 
 /// Domaine personnalisé d'un workspace (ADR-008). Sert les liens une fois vérifié par DNS.
@@ -55,6 +57,9 @@ model Domain {
   lastError         String?
   /// Redirection de la racine `/` du domaine ; null : 404.
   rootRedirectUrl   String?
+  /// HTTPS chez l'hébergeur (Render) : attached, pending, error ; null : géré ailleurs (proxy).
+  hostingStatus     String?
+  hostingError      String?
   createdAt         DateTime  @default(now())
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
@@ -194,14 +199,20 @@ model Link {
   securityMode     SecurityMode?
   /// Domaine personnalisé du lien (ADR-008) ; null : hôte principal de Klio.
   domainHost       String?
+  /// Dossier de classement (un seul par lien) ; null : non classé.
+  folderId         String?
   /// Dernière analyse de la destination (revérification périodique).
   lastScanAt       DateTime?
   riskScore        Int?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @default(now()) @updatedAt
 
-  workspace      Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  domain         Domain?           @relation(fields: [domainHost], references: [hostname], onDelete: NoAction)
+  workspace      Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  domain         Domain?                 @relation(fields: [domainHost], references: [hostname], onDelete: NoAction)
+  folder         LinkFolder?             @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  campaigns      MarketingCampaignLink[]
+  dailyStats     ClickDaily[]
+  dimensionStats ClickDailyDimension[]
   clicks         ClickEvent[]
   webhooks       WebhookDelivery[]
   conversions    Conversion[]
@@ -213,11 +224,94 @@ model Link {
   @@index([createdAt])
   @@index([status, lastScanAt])
   @@index([domainHost])
+  @@index([workspaceId, folderId])
+}
+
+/// Dossier de liens : classement simple, un lien est dans un dossier au plus.
+model LinkFolder {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  links     Link[]
+
+  @@unique([workspaceId, name])
+}
+
+/// Campagne marketing : regroupe des liens (un lien peut être dans plusieurs campagnes) pour
+/// comparer leurs résultats. À ne pas confondre avec PhishingCampaign (sensibilisation).
+model MarketingCampaign {
+  id          String    @id @default(uuid())
+  workspaceId String
+  name        String
+  description String?
+  startsAt    DateTime?
+  endsAt      DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @default(now()) @updatedAt
+
+  workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  links     MarketingCampaignLink[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, createdAt])
+}
+
+model MarketingCampaignLink {
+  campaignId String
+  linkId     String
+  addedAt    DateTime @default(now())
+
+  campaign MarketingCampaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  link     Link              @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, linkId])
+  @@index([linkId])
+}
+
+/// Agrégats quotidiens des clics par lien (jour UTC), recalculés par le worker : les longues
+/// périodes se lisent ici plutôt que dans ClickEvent.
+model ClickDaily {
+  day         DateTime @db.Date
+  linkId      String
+  workspaceId String
+  clicks      Int
+  humanClicks Int
+  /// Résumés HyperLogLog des visiteurs (registre * 64 + rang), voir visitor_sketch_entry.
+  humanSketch Int[]    @default([])
+  botSketch   Int[]    @default([])
+
+  link Link @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@id([day, linkId])
+  @@index([workspaceId, day])
+  @@index([linkId, day])
+}
+
+/// Agrégats quotidiens par dimension (pays, appareil, référent…), même source que ClickDaily.
+model ClickDailyDimension {
+  day         DateTime @db.Date
+  linkId      String
+  workspaceId String
+  dimension   String
+  value       String
+  clicks      Int
+  humanClicks Int
+
+  link Link @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@id([day, linkId, dimension, value])
+  @@index([workspaceId, dimension, day])
+  @@index([linkId, dimension, day])
 }
 
 model ClickEvent {
   id             String    @id @default(uuid())
   linkId         String
+  /// Workspace du lien, posé par un trigger à l'insertion : requêtes d'un workspace sans jointure.
+  workspaceId    String?
   /// IP stockée selon IP_STORAGE (full | anonymized | none).
   ip             String?
   /// HMAC-SHA256 de l'IP complète : visiteurs uniques sans stocker l'IP.
@@ -264,6 +358,7 @@ model ClickEvent {
   conversions Conversion[]
 
   @@index([linkId, clickedAt])
+  @@index([workspaceId, clickedAt])
   @@index([anchorId, leafIndex])
   @@index([enrichedAt])
 }

@@ -24,31 +24,48 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const MAX_BUCKETS = 2_000;
 
-function truncate(date: Date, interval: Interval): Date {
+/** Début de l'intervalle (UTC) ; les semaines commencent le lundi, comme date_trunc. */
+export function truncate(date: Date, interval: Interval): Date {
     const d = new Date(date);
     d.setUTCMinutes(0, 0, 0);
-    if (interval === "day") d.setUTCHours(0);
+    if (interval === "hour") return d;
+    d.setUTCHours(0);
+    if (interval === "week") d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+    if (interval === "month") d.setUTCDate(1);
+    return d;
+}
+
+function next(date: Date, interval: Interval): Date {
+    const d = new Date(date);
+    if (interval === "hour") d.setUTCHours(d.getUTCHours() + 1);
+    else if (interval === "day") d.setUTCDate(d.getUTCDate() + 1);
+    else if (interval === "week") d.setUTCDate(d.getUTCDate() + 7);
+    else d.setUTCMonth(d.getUTCMonth() + 1);
     return d;
 }
 
 /** Complète les intervalles sans clic avec des zéros. */
 export function fillGaps(rows: TimeBucket[], from: Date, to: Date, interval: Interval): TimeBucket[] {
-    const step = interval === "hour" ? HOUR : DAY;
     const byTime = new Map(rows.map((r) => [r.bucket.getTime(), r]));
     const out: TimeBucket[] = [];
-    for (let t = truncate(from, interval).getTime(); t <= to.getTime(); t += step) {
-        out.push(byTime.get(t) ?? { bucket: new Date(t), clicks: 0, uniqueVisitors: 0 });
+    for (let t = truncate(from, interval); t.getTime() <= to.getTime(); t = next(t, interval)) {
+        out.push(byTime.get(t.getTime()) ?? { bucket: new Date(t), clicks: 0, uniqueVisitors: 0 });
     }
     return out;
 }
 
-/** Valide la période et choisit l'intervalle (heure si ≤ 3 jours, sinon jour). */
+/**
+ * Valide la période et choisit l'intervalle : heure jusqu'à 3 jours, jour jusqu'à 120 jours,
+ * semaine jusqu'à 2 ans, mois au-delà (un graphique lisible garde quelques centaines de points).
+ */
 export function resolveRange(from: Date, to: Date, requested?: Interval) {
     if (from >= to) throw new BusinessRuleError("INVALID_RANGE", "from must be before to");
     const span = to.getTime() - from.getTime();
-    let interval: Interval = requested ?? (span <= 3 * DAY ? "hour" : "day");
-    if (interval === "hour" && span / HOUR > MAX_BUCKETS) interval = "day";
-    if (span / (interval === "hour" ? HOUR : DAY) > MAX_BUCKETS) {
+    const auto: Interval = span <= 3 * DAY ? "hour" : span <= 120 * DAY ? "day" : span <= 730 * DAY ? "week" : "month";
+    let interval: Interval = requested ?? auto;
+    const size = { hour: HOUR, day: DAY, week: 7 * DAY, month: 30 * DAY } as const;
+    if (span / size[interval] > MAX_BUCKETS) interval = auto;
+    if (span / size[interval] > MAX_BUCKETS) {
         throw new BusinessRuleError("RANGE_TOO_LARGE", `At most ${MAX_BUCKETS} buckets`);
     }
     return { from, to, interval };
@@ -67,7 +84,7 @@ export class GetLinkStatsUseCase {
         const { from, to, interval } = resolveRange(input.from ?? link.createdAt, input.to ?? now, input.interval);
         const range = { from, to, includeBots: input.includeBots ?? false };
         const limit = input.breakdownLimit ?? 10;
-        const scope = { linkId: link.id };
+        const scope = { workspaceId: link.workspaceId, linkId: link.id };
 
         const [summary, series, conversions, webhooks, ...breakdowns] = await Promise.all([
             this.analytics.summary(scope, range),

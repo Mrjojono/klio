@@ -5,6 +5,7 @@ import { LinkStatus } from "../../domain/entities/Link";
 import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
 import { DEVICE_TYPES } from "../../domain/routing";
 import { AUDIT_KINDS } from "../../domain/entities/Audit";
+import { DIMENSIONS, INTERVALS } from "../../domain/analytics";
 
 export const HttpUrl = z.url({ protocol: /^https?$/ }).max(2048);
 const IsoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
@@ -68,6 +69,7 @@ export const CreateLinkBody = z.object({
     publicStats: z.boolean().optional(),
     securityMode: SecurityModeSchema.nullable().optional().describe("Overrides the workspace security mode (ADMIN role); null: inherit"),
     domain: z.string().max(253).nullable().optional().describe("Verified custom domain of the workspace, e.g. go.example.com"),
+    folderId: z.uuid().nullable().optional().describe("Folder of this workspace; null: unfiled"),
     expiresAt: IsoDate.optional(),
     maxClicks: z.number().int().positive().optional(),
     webhookUrl: HttpUrl.optional(),
@@ -89,6 +91,7 @@ export const UpdateLinkBody = z
         publicStats: z.boolean().optional(),
         securityMode: SecurityModeSchema.nullable().optional().describe("ADMIN role; null: inherit the workspace mode"),
         domain: z.string().max(253).nullable().optional().describe("Verified custom domain; null: Klio's own host"),
+        folderId: z.uuid().nullable().optional().describe("Folder of this workspace; null: unfiled"),
         expiresAt: IsoDate.nullable().optional(),
         maxClicks: z.number().int().positive().nullable().optional(),
         status: z.enum(LinkStatus).optional(),
@@ -103,16 +106,37 @@ export const ListLinksQuery = z.object({
     limit: Limit(100, 50),
     cursor: z.string().optional(),
     status: z.enum(LinkStatus).optional(),
-    tag: z.string().optional(),
+    tag: z.string().max(50).optional(),
     q: z.string().max(200).optional(),
+    folderId: z.union([z.uuid(), z.literal("none")]).optional().describe("Folder id, or none: unfiled links"),
+    campaignId: z.uuid().optional().describe("Marketing campaign id"),
 });
 
 export const StatsQuery = z.object({
     from: IsoDate.optional(),
     to: IsoDate.optional(),
-    interval: z.enum(["hour", "day"]).optional(),
+    interval: z.enum(INTERVALS).optional(),
     includeBots: z.stringbool().default(false),
     limit: Limit(50, 10),
+});
+
+/** Statistiques du workspace, restreintes au besoin à un dossier ou une campagne marketing. */
+export const OverviewQuery = StatsQuery.extend({
+    folderId: z.uuid().optional(),
+    campaignId: z.uuid().optional(),
+});
+
+/** Répartition complète d'une dimension, page par page (« voir tout »). */
+export const BreakdownQuery = OverviewQuery.omit({ interval: true, limit: true }).extend({
+    dimension: z.enum(DIMENSIONS),
+    linkId: z.uuid().optional(),
+    limit: Limit(100, 50),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
+});
+
+export const TopLinksQuery = OverviewQuery.omit({ interval: true, limit: true }).extend({
+    limit: Limit(100, 50),
+    offset: z.coerce.number().int().min(0).max(100_000).default(0),
 });
 
 export const ClicksQuery = z.object({
@@ -237,3 +261,43 @@ export const AuditQuery = PageQuery.extend({
     kind: z.enum(AUDIT_KINDS).optional(),
     subjectId: z.string().max(200).optional().describe("id of the link, scan, report…"),
 });
+
+// --- Dossiers et campagnes marketing --------------------------------------------------
+
+const GroupName = z.string().trim().min(1).max(100);
+
+export const FolderBody = z.object({ name: GroupName });
+
+export const MarketingCampaignBody = z.object({
+    name: GroupName,
+    description: z.string().trim().max(1000).nullable().optional(),
+    startsAt: IsoDate.nullable().optional(),
+    endsAt: IsoDate.nullable().optional(),
+});
+
+export const MarketingCampaignPatch = MarketingCampaignBody.partial();
+
+export const CampaignLinksBody = z.object({
+    add: z.array(z.string().min(1).max(64)).max(500).optional().describe("Link ids or short codes"),
+    remove: z.array(z.string().min(1).max(64)).max(500).optional(),
+});
+
+export const CampaignListQuery = PageQuery.extend({ q: z.string().max(100).optional() });
+
+export const CampaignStatsQuery = z.object({
+    from: IsoDate.optional(),
+    to: IsoDate.optional(),
+    interval: z.enum(INTERVALS).optional(),
+    includeBots: z.stringbool().default(false),
+});
+
+export const CompareQuery = CampaignStatsQuery.extend({
+    ids: z
+        .string()
+        .transform((s) => s.split(",").map((x) => x.trim()).filter(Boolean))
+        .pipe(z.array(z.uuid()).min(2).max(5))
+        .describe("2 to 5 campaign ids, comma-separated"),
+});
+
+/** Export CSV des liens : mêmes filtres que la liste. */
+export const LinkExportQuery = ListLinksQuery.omit({ limit: true, cursor: true });

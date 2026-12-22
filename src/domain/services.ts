@@ -186,6 +186,18 @@ export interface IAnchorRegistry {
 }
 
 /** Résolution DNS des enregistrements TXT (preuve de propriété d'un domaine, ADR-008). */
+/** État d'un domaine chez l'hébergeur qui termine le HTTPS (certificat). */
+export type HostingState = { status: "attached" | "pending" | "error"; error: string | null };
+
+/**
+ * Hébergeur qui sert les domaines personnalisés en HTTPS (Render). attach est idempotent ;
+ * detach ignore un domaine absent.
+ */
+export interface IDomainHosting {
+    attach(hostname: string): Promise<HostingState>;
+    detach(hostname: string): Promise<void>;
+}
+
 export interface IDnsTxtResolver {
     /** Chaînes TXT de `name` ; tableau vide si le nom n'existe pas. */
     resolveTxt(name: string): Promise<string[]>;

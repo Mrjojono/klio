@@ -1,0 +1,242 @@
+/**
+ * Dossiers, campagnes marketing, historique des liens, export CSV, et statistiques sur de
+ * longues périodes (agrégats quotidiens).
+ */
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { loadEnv } from "../../src/config/env";
+import { createContainer, type Container } from "../../src/container";
+import { LinkStatus } from "../../src/domain/entities/Link";
+import { buildApp } from "../../src/interface/http/app";
+import { RecordingJobs } from "../helpers/fakes";
+
+const TEST_DB = process.env.TEST_DATABASE_URL;
+const ADMIN_KEY = "link-groups-test-admin-key";
+const DAY = 86_400_000;
+
+describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues périodes", () => {
+    let c: Container;
+    let app: Awaited<ReturnType<typeof buildApp>>;
+    const auth = { authorization: `Bearer ${ADMIN_KEY}` };
+    const json = { ...auth, "content-type": "application/json" };
+    const run = Date.now().toString(36);
+
+    beforeAll(async () => {
+        process.env.DATABASE_URL = TEST_DB;
+        const env = loadEnv({
+            ...process.env,
+            DATABASE_URL: TEST_DB,
+            NODE_ENV: "test",
+            LOG_LEVEL: "silent",
+            ADMIN_API_KEY: ADMIN_KEY,
+            GEO_PROVIDER: "none",
+            PUBLIC_BASE_URL: "https://klio.test",
+            CLICK_PROTECTION: "false",
+            THREAT_FEEDS: "none",
+            RESOLVE_REDIRECTS: "never",
+            ANALYTICS_ROLLUP_AFTER_DAYS: "31",
+            KLIO_REGISTRY_ADDRESS: undefined,
+            KLIO_REGISTRY_ADMIN_KEY: undefined,
+            KLIO_ANCHOR_KEY: undefined,
+            KLIO_ANCHOR_SIGNER_URL: undefined,
+            KLIO_ANCHOR_ADDRESS: undefined,
+        });
+        c = await createContainer(env, { jobs: new RecordingJobs(), registry: null, domainAge: null, screenshotter: null });
+        app = await buildApp(c, { rateLimit: false });
+    });
+
+    afterAll(async () => {
+        await app?.close();
+        await c?.close();
+    });
+
+    const post = (url: string, payload: unknown) => app.inject({ method: "POST", url, headers: json, payload: payload as object });
+    const get = (url: string) => app.inject({ method: "GET", url, headers: auth });
+    const click = (code: string) =>
+        app.inject({ method: "GET", url: `/${code}`, headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/120 Safari/537.36" } });
+
+    it("dossiers : création, rangement d'un lien, filtres, renommage, suppression sans perdre les liens", async () => {
+        const folder = await post("/api/folders", { name: `Spring ${run}` });
+        expect(folder.statusCode).toBe(201);
+        const folderId = folder.json().id;
+        expect((await post("/api/folders", { name: `Spring ${run}` })).statusCode).toBe(409);
+
+        const filed = await post("/api/links", { targetUrl: "https://example.com/filed", alias: `filed-${run}`, folderId });
+        expect(filed.json().folderId).toBe(folderId);
+        await post("/api/links", { targetUrl: "https://example.com/loose", alias: `loose-${run}` });
+
+        const inFolder = (await get(`/api/links?folderId=${folderId}`)).json();
+        expect(inFolder.items.map((l: { code: string }) => l.code)).toEqual([`filed-${run}`]);
+        const unfiled = (await get("/api/links?folderId=none&limit=100")).json();
+        expect(unfiled.items.some((l: { code: string }) => l.code === `loose-${run}`)).toBe(true);
+        expect(unfiled.items.some((l: { code: string }) => l.code === `filed-${run}`)).toBe(false);
+
+        const list = (await get("/api/folders")).json();
+        expect(list.items.find((f: { id: string }) => f.id === folderId)).toMatchObject({ linkCount: 1 });
+
+        const unknown = await post("/api/links", { targetUrl: "https://example.com/x", folderId: crypto.randomUUID() });
+        expect(unknown.statusCode).toBe(404);
+
+        const renamed = await app.inject({ method: "PATCH", url: `/api/folders/${folderId}`, headers: json, payload: { name: `Summer ${run}` } });
+        expect(renamed.json().name).toBe(`Summer ${run}`);
+        expect((await app.inject({ method: "DELETE", url: `/api/folders/${folderId}`, headers: auth })).statusCode).toBe(204);
+        expect((await get(`/api/links/filed-${run}`)).json().folderId).toBeNull();
+    });
+
+    it("campagnes marketing : liens, résultats, comparaison, filtre de liste", async () => {
+        const a = (await post("/api/marketing-campaigns", { name: `Newsletter ${run}` })).json();
+        const b = (await post("/api/marketing-campaigns", { name: `Social ${run}`, description: "Posts" })).json();
+        for (const code of ["nl1", "nl2", "so1"]) await post("/api/links", { targetUrl: `https://example.com/${code}`, alias: `${code}-${run}` });
+
+        const added = await post(`/api/marketing-campaigns/${a.id}/links`, { add: [`nl1-${run}`, `nl2-${run}`] });
+        expect(added.json().linkCount).toBe(2);
+        await post(`/api/marketing-campaigns/${b.id}/links`, { add: [`so1-${run}`, `nl1-${run}`] });
+        expect((await post(`/api/marketing-campaigns/${a.id}/links`, { add: ["does-not-exist"] })).statusCode).toBe(404);
+
+        for (let i = 0; i < 3; i++) await click(`nl1-${run}`);
+        await click(`so1-${run}`);
+
+        const stats = (await get(`/api/marketing-campaigns/${a.id}/stats`)).json();
+        expect(stats.summary.clicks).toBe(3);
+        expect(stats.links[0]).toMatchObject({ code: `nl1-${run}`, clicks: 3 });
+
+        const cmp = (await get(`/api/marketing-campaigns/compare?ids=${a.id},${b.id}`)).json();
+        expect(cmp.items.map((i: { summary: { clicks: number } }) => i.summary.clicks)).toEqual([3, 4]);
+        expect((await get(`/api/marketing-campaigns/compare?ids=${a.id}`)).statusCode).toBe(400);
+
+        const ofLink = (await get(`/api/links/nl1-${run}/marketing-campaigns`)).json();
+        expect(ofLink.items.map((x: { name: string }) => x.name).sort()).toEqual([`Newsletter ${run}`, `Social ${run}`]);
+        const filtered = (await get(`/api/links?campaignId=${b.id}`)).json();
+        expect(filtered.items.map((l: { code: string }) => l.code).sort()).toEqual([`nl1-${run}`, `so1-${run}`]);
+
+        const overview = (await get(`/api/overview?campaignId=${a.id}`)).json();
+        expect(overview.summary.clicks).toBe(3);
+
+        expect((await app.inject({ method: "DELETE", url: `/api/marketing-campaigns/${b.id}`, headers: auth })).statusCode).toBe(204);
+        expect((await get(`/api/links/so1-${run}`)).statusCode).toBe(200);
+    });
+
+    it("historique d'un lien : création, modifications (champs avant/après), suppression", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/h1", alias: `hist-${run}` })).json();
+        await app.inject({ method: "PATCH", url: `/api/links/hist-${run}`, headers: json, payload: { title: "Hello", maxClicks: 10, password: "secret-pass" } });
+        await app.inject({ method: "DELETE", url: `/api/links/hist-${run}`, headers: auth });
+
+        const log = (await get(`/api/audit?subjectId=${link.id}`)).json();
+        const kinds = log.items.map((e: { kind: string }) => e.kind);
+        expect(kinds).toEqual(expect.arrayContaining(["link.created", "link.updated", "link.deleted"]));
+        const updated = log.items.find((e: { kind: string }) => e.kind === "link.updated");
+        expect(updated.payload.changes).toMatchObject({
+            title: { from: null, to: "Hello" },
+            maxClicks: { from: null, to: 10 },
+            password: { from: "none", to: "set" },
+        });
+        // Jamais le hachage du mot de passe dans l'historique.
+        expect(JSON.stringify(log)).not.toContain("scrypt");
+    });
+
+    it("export CSV : filtres de la liste, dossier, formules neutralisées", async () => {
+        const folder = (await post("/api/folders", { name: `Export ${run}` })).json();
+        await post("/api/links", { targetUrl: "https://example.com/e1", alias: `exp-${run}`, title: "=HYPERLINK(1)", tags: ["a", "b"], folderId: folder.id });
+        const res = await get(`/api/links/export.csv?folderId=${folder.id}`);
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["content-type"]).toContain("text/csv");
+        const [header, row] = res.body.trim().split("\n");
+        expect(header).toBe("code,shortUrl,targetUrl,title,tags,folder,status,clicks,maxClicks,expiresAt,createdAt");
+        expect(row).toContain(`exp-${run},https://klio.test/exp-${run},https://example.com/e1,'=HYPERLINK(1),a|b,Export ${run},ACTIVE,0`);
+    });
+
+    it("longues périodes : agrégats quotidiens, mêmes totaux que les clics bruts, répartitions paginées", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/old", alias: `old-${run}` })).json();
+        const folder = (await post("/api/folders", { name: `Old ${run}` })).json();
+        await app.inject({ method: "PATCH", url: `/api/links/old-${run}`, headers: json, payload: { folderId: folder.id } });
+        const base = Date.now() - 60 * DAY;
+        const countries = ["FR", "DE", "ES", "IT", "TG"];
+        for (let i = 0; i < 10; i++) {
+            await c.prisma.clickEvent.create({
+                data: {
+                    linkId: link.id,
+                    userAgent: "test",
+                    ipHash: `visitor-${i % 4}`,
+                    country: countries[i % 5],
+                    isBot: i === 9,
+                    clickedAt: new Date(base + (i % 2) * DAY),
+                },
+            });
+        }
+        await c.repos.analytics.rebuildDay(new Date(base));
+        await c.repos.analytics.rebuildDay(new Date(base + DAY));
+
+        const from = new Date(base - 10 * DAY).toISOString();
+        const long = (await get(`/api/overview?folderId=${folder.id}&from=${encodeURIComponent(from)}`)).json();
+        expect(long.source).toBe("daily");
+        expect(long.summary).toMatchObject({ clicks: 9, botClicks: 1, uniqueVisitorsEstimated: true });
+        expect(long.range.interval).toBe("day");
+
+        // Même période courte, lue dans les clics bruts : mêmes clics.
+        const shortFrom = new Date(base - DAY).toISOString();
+        const shortTo = new Date(base + 2 * DAY).toISOString();
+        const short = (await get(`/api/overview?folderId=${folder.id}&from=${encodeURIComponent(shortFrom)}&to=${encodeURIComponent(shortTo)}`)).json();
+        expect(short.source).toBe("events");
+        expect(short.summary.clicks).toBe(9);
+
+        const page1 = (await get(`/api/analytics/breakdown?dimension=country&folderId=${folder.id}&from=${encodeURIComponent(from)}&limit=3`)).json();
+        expect(page1.items).toHaveLength(3);
+        expect(page1.hasMore).toBe(true);
+        const page2 = (await get(`/api/analytics/breakdown?dimension=country&folderId=${folder.id}&from=${encodeURIComponent(from)}&limit=3&offset=3`)).json();
+        expect(page2.hasMore).toBe(false);
+        expect([...page1.items, ...page2.items].reduce((n: number, r: { clicks: number }) => n + r.clicks, 0)).toBe(9);
+
+        const top = (await get(`/api/analytics/top-links?folderId=${folder.id}&from=${encodeURIComponent(from)}`)).json();
+        expect(top.items[0]).toMatchObject({ code: `old-${run}`, clicks: 9 });
+
+        // Un an : intervalle à la semaine.
+        const year = (await get(`/api/overview?folderId=${folder.id}&from=${encodeURIComponent(new Date(Date.now() - 365 * DAY).toISOString())}`)).json();
+        expect(year.range.interval).toBe("week");
+        expect(year.timeseries.reduce((n: number, b: { clicks: number }) => n + b.clicks, 0)).toBe(9);
+    });
+
+    it("écriture partielle : un blocage concurrent n'est pas écrasé en base", async () => {
+        const { id } = (await post("/api/links", { targetUrl: "https://example.com/race", alias: `race-${run}` })).json();
+        const read = (await c.repos.links.findById(id))!;
+        await c.repos.links.block(id, "phishing", new Date());
+
+        const saved = await c.repos.links.update(read, { title: "New title" });
+        expect(saved).toMatchObject({ title: "New title", status: "BLOCKED", blockedReason: "phishing" });
+        await expect(c.repos.links.update(read, { status: read.status })).rejects.toMatchObject({ code: "LINK_CHANGED" });
+        expect((await c.repos.links.findById(id))!.status).toBe(LinkStatus.BLOCKED);
+    });
+
+    it("agrégats : valeur « unknown » et valeur absente le même jour, visiteurs revenus comptés une fois", async () => {
+        const folder = (await post("/api/folders", { name: `Unique ${run}` })).json();
+        const ids: string[] = [];
+        for (const n of [1, 2]) {
+            ids.push((await post("/api/links", { targetUrl: `https://example.com/u${n}`, alias: `uniq${n}-${run}`, folderId: folder.id })).json().id);
+        }
+        const base = Date.now() - 50 * DAY;
+        // 20 visiteurs, sur 2 liens et 5 jours ; plus un robot sans IP par jour et par lien.
+        const data = [0, 1, 2, 3, 4].flatMap((day) =>
+            ids.flatMap((linkId) => [
+                ...Array.from({ length: 20 }, (_, v) => ({
+                    linkId,
+                    userAgent: "test",
+                    ipHash: `uniq-${run}-${v}`,
+                    utmSource: v % 2 ? "unknown" : null,
+                    clickedAt: new Date(base + day * DAY),
+                })),
+                { linkId, userAgent: "bot", isBot: true, clickedAt: new Date(base + day * DAY) },
+            ]),
+        );
+        await c.prisma.clickEvent.createMany({ data });
+        for (let day = 0; day < 5; day++) await c.repos.analytics.rebuildDay(new Date(base + day * DAY));
+
+        const scope = { workspaceId: (await c.repos.links.findById(ids[0]!))!.workspaceId, folderId: folder.id };
+        const range = { from: new Date(base - 10 * DAY), to: new Date(), includeBots: false };
+        const summary = await c.repos.analytics.summary(scope, range);
+        expect(summary).toMatchObject({ clicks: 200, botClicks: 10, uniqueVisitorsEstimated: true });
+        expect(Math.abs(summary.uniqueVisitors - 20)).toBeLessThanOrEqual(1);
+        const top = await c.repos.analytics.topLinks(scope, range, 10);
+        const days = await c.repos.analytics.timeseries(scope, range, "day");
+        expect([top.length, days.length]).toEqual([2, 5]);
+        for (const row of [...top, ...days]) expect(Math.abs(row.uniqueVisitors - 20)).toBeLessThanOrEqual(1);
+        expect(await c.repos.analytics.breakdown(scope, range, "utmSource", 10)).toEqual([{ value: "unknown", clicks: 200 }]);
+    });
+});

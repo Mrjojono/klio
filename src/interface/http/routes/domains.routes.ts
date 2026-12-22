@@ -15,6 +15,7 @@ const present = (d: DomainView) => ({
     rootRedirectUrl: d.rootRedirectUrl,
     createdAt: d.createdAt,
     dns: d.dns,
+    https: d.https,
 });
 
 /** Domaines personnalisés du workspace (ADR-008). Lecture : VIEWER ; écriture : ADMIN. */

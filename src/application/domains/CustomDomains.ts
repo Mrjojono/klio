@@ -8,7 +8,7 @@ import {
 } from "../../domain/entities/Domain";
 import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError } from "../../domain/errors";
 import type { ICustomDomainRepository } from "../../domain/repositories";
-import type { IDnsTxtResolver, Logger } from "../../domain/services";
+import type { IDnsTxtResolver, IDomainHosting, Logger } from "../../domain/services";
 
 const CACHE_TTL_MS = 60_000;
 const MAX_DOMAINS_PER_WORKSPACE = 20;
@@ -17,6 +17,8 @@ export type DomainView = CustomDomain & {
     verified: boolean;
     /** Ce qu'il faut créer chez l'hébergeur DNS. */
     dns: { txt: { name: string; value: string }; cname: { name: string; target: string } };
+    /** HTTPS : géré par Klio chez l'hébergeur (managed) ou par un proxy devant Klio. */
+    https: { managed: boolean; status: "attached" | "pending" | "error" | null; error: string | null };
 };
 
 export type DomainMatch = { hostname: string; workspaceId: string; rootRedirectUrl: string | null };
@@ -33,6 +35,7 @@ export class CustomDomains {
         private readonly dns: IDnsTxtResolver,
         private readonly ownHost: string,
         private readonly logger: Logger,
+        private readonly hosting: IDomainHosting | null = null,
     ) {}
 
     view(d: CustomDomain): DomainView {
@@ -42,6 +45,11 @@ export class CustomDomains {
             dns: {
                 txt: { name: verificationRecordName(d.hostname), value: verificationRecordValue(d.verificationToken) },
                 cname: { name: d.hostname, target: this.ownHost },
+            },
+            https: {
+                managed: this.hosting != null,
+                status: (d.hostingStatus as DomainView["https"]["status"]) ?? null,
+                error: d.hostingError,
             },
         };
     }
@@ -96,6 +104,7 @@ export class CustomDomains {
         if (used > 0) {
             throw new ConflictError("DOMAIN_IN_USE", `${used} link(s) still use ${d.hostname}: move or delete them first`);
         }
+        if (d.hostingStatus) await this.hosting?.detach(d.hostname);
         await this.repo.delete(id);
         this.cache = null;
     }
@@ -142,7 +151,7 @@ export class CustomDomains {
             this.logger.warn({ err: err instanceof Error ? err.message : err, domain: d.hostname }, "domain check failed");
             return this.repo.recordCheck(d.id, { verifiedAt: d.verifiedAt, lastError: "DNS lookup failed, will retry", checkedAt: now });
         }
-        const updated = await this.repo.recordCheck(d.id, {
+        let updated = await this.repo.recordCheck(d.id, {
             verifiedAt: found ? (d.verifiedAt ?? now) : null,
             lastError,
             checkedAt: now,
@@ -151,7 +160,24 @@ export class CustomDomains {
             this.cache = null;
             this.logger.info({ domain: d.hostname, verified: found }, "domain verification changed");
         }
-        return updated;
+        return this.syncHosting(updated, found);
+    }
+
+    /**
+     * HTTPS chez l'hébergeur : un domaine vérifié y est ajouté (certificat émis par
+     * l'hébergeur), un domaine qui perd sa preuve en est retiré. Sans hébergeur : rien.
+     */
+    private async syncHosting(d: CustomDomain, verified: boolean): Promise<CustomDomain> {
+        if (!this.hosting) return d;
+        if (verified && d.hostingStatus !== "attached") {
+            const state = await this.hosting.attach(d.hostname);
+            return this.repo.recordHosting(d.id, { hostingStatus: state.status, hostingError: state.error });
+        }
+        if (!verified && d.hostingStatus) {
+            await this.hosting.detach(d.hostname);
+            return this.repo.recordHosting(d.id, { hostingStatus: null, hostingError: null });
+        }
+        return d;
     }
 }
 

@@ -92,8 +92,15 @@ Les routes acceptent l'id (UUID) **ou** le code court du lien. La liste complèt
 |---|---|---|
 | `GET` `POST` | `/api/auth/session` · `/api/auth/login` · `/api/auth/logout` | Session de la console web (cookie `httpOnly`, `SameSite=Strict`) |
 | `POST` | `/api/links` · `/api/links/bulk` | Créer un ou plusieurs liens |
-| `GET` | `/api/links?status=&tag=&q=&cursor=` | Lister (pagination par curseur) |
-| `GET` `PATCH` `DELETE` | `/api/links/:ref` | Lire, modifier (`null` efface un champ), supprimer |
+| `GET` | `/api/links?status=&tag=&q=&folderId=&campaignId=&cursor=` | Lister (pagination par curseur ; `folderId=none` : hors dossier) |
+| `GET` | `/api/links/export.csv?…` | Export CSV des liens (mêmes filtres), réimportable par la console |
+| `GET` `PATCH` `DELETE` | `/api/links/:ref` | Lire, modifier (`null` efface un champ), supprimer. Chaque changement va à l'historique (`/api/audit?subjectId=<id du lien>`) |
+| `GET` `POST` `PATCH` `DELETE` | `/api/folders` · `/api/folders/:id` | Dossiers (un lien dans un dossier au plus : `folderId`) |
+| `GET` `POST` `PATCH` `DELETE` | `/api/marketing-campaigns` · `/:id` | Campagnes marketing (un lien peut être dans plusieurs) |
+| `POST` | `/api/marketing-campaigns/:id/links` | Ajouter ou retirer des liens `{ add, remove }` (ids ou codes, 500 au plus) |
+| `GET` | `/api/marketing-campaigns/:id/stats` · `/api/marketing-campaigns/compare?ids=a,b` | Résultats d'une campagne · comparaison de 2 à 5 campagnes |
+| `GET` | `/api/overview?from=&to=&folderId=&campaignId=` | Vue d'ensemble (agrégats quotidiens au-delà de 31 jours) |
+| `GET` | `/api/analytics/breakdown?dimension=&limit=&offset=` · `/api/analytics/top-links` | Répartition complète d'une dimension, liens classés : paginés |
 | `GET` | `/api/links/:ref/stats?from=&to=&interval=&includeBots=` | Statistiques |
 | `GET` | `/api/links/:ref/clicks` · `/clicks.csv` | Journal des clics, export CSV |
 | `GET` | `/api/events?link=` | Flux SSE en direct |
@@ -158,7 +165,9 @@ Comportement par hôte :
 - Les liens restent joignables sur l'hôte principal.
 - Les codes restent uniques sur toute la plateforme.
 
-**HTTPS** : Klio ne gère pas les certificats. Avec Caddy, le TLS à la demande interroge Klio avant d'émettre un certificat :
+**HTTPS sur Render** : avec `RENDER_API_KEY` (clé d'API Render, secret ; Render → Account settings → API keys), Klio ajoute chaque domaine vérifié au service web (`RENDER_SERVICE_ID`, posé par Render), qui émet et renouvelle le certificat. Le domaine est retiré quand sa preuve TXT disparaît ou qu'il est supprimé. L'état (`https.status` : `attached`, `pending`, `error`) est dans la réponse et dans la console. L'offre Hobby inclut 2 domaines ; au-delà, Render demande un moyen de paiement et le refus s'affiche sur le domaine.
+
+**HTTPS par un proxy** (sans `RENDER_API_KEY`) : avec Caddy, le TLS à la demande interroge Klio avant d'émettre un certificat :
 
 ```
 { on_demand_tls { ask http://127.0.0.1:3000/.well-known/klio/domain-check } }
@@ -202,6 +211,14 @@ curl -X POST http://127.0.0.1:3000/api/track/conversion -H 'content-type: applic
 ```
 
 `externalId` rend l'appel idempotent. Les stats donnent alors leads, ventes, montants et taux de conversion.
+
+## Analytics sur de longues périodes
+
+Une période de plus de `ANALYTICS_ROLLUP_AFTER_DAYS` jours (31 par défaut) se lit dans des agrégats quotidiens (`ClickDaily`, `ClickDailyDimension`) plutôt que dans chaque clic. Les workers les recalculent toutes les `ANALYTICS_ROLLUP_MINUTES` minutes (10) pour le jour en cours et la veille.
+
+- Les visiteurs uniques y sont estimés à environ 2 % près (HyperLogLog), sans compter deux fois un visiteur qui revient : la réponse porte `uniqueVisitorsEstimated: true`.
+- L'intervalle suit la durée : heure (≤ 3 jours), jour (≤ 120 jours), semaine (≤ 2 ans), mois au-delà.
+- Les répartitions complètes et le classement des liens sont paginés (`/api/analytics/breakdown`, `/api/analytics/top-links`).
 
 ## Statistiques vérifiables
 

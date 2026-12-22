@@ -22,6 +22,10 @@ import { CreateLinkUseCase } from "./application/links/CreateLink";
 import { DestinationGuard } from "./application/links/DestinationGuard";
 import type { DetectionRules } from "./domain/security/rules";
 import { DetectionRulesService } from "./application/security/DetectionRulesService";
+import { LinkGroups } from "./application/links/LinkGroups";
+import { RenderDomainHosting } from "./infrastructure/hosting/RenderDomainHosting";
+import { RollupClicksUseCase } from "./application/stats/RollupClicks";
+import { PrismaLinkFolderRepository, PrismaMarketingCampaignRepository } from "./infrastructure/persistence/PrismaLinkGroupRepositories";
 import { PrismaDetectionRulesRepository } from "./infrastructure/persistence/PrismaDetectionRulesRepository";
 import { LinkLifecycle } from "./application/links/LinkLifecycle";
 import { UpdateLinkUseCase } from "./application/links/UpdateLink";
@@ -38,7 +42,7 @@ import { Metrics } from "./infrastructure/observability/metrics";
 import { CustomDomains } from "./application/domains/CustomDomains";
 import { NodeDnsTxtResolver } from "./infrastructure/dns/NodeDnsTxtResolver";
 import { PrismaCustomDomainRepository } from "./infrastructure/persistence/PrismaCustomDomainRepository";
-import type { IDnsTxtResolver } from "./domain/services";
+import type { IDnsTxtResolver, IDomainHosting } from "./domain/services";
 import { PrismaSecurityPolicyRepository } from "./infrastructure/persistence/PrismaSecurityPolicyRepository";
 import { DeliverSecurityAlertUseCase, SecurityAlerts } from "./application/security/SecurityAlerts";
 import { UrlScanner } from "./application/security/UrlScanner";
@@ -114,6 +118,7 @@ export type ContainerOverrides = Partial<{
     webhookPolicy: IWebhookUrlPolicy;
     webhookTransport: IWebhookTransport;
     dns: IDnsTxtResolver;
+    domainHosting: IDomainHosting | null;
 }>;
 
 export function redisConnection(env: Env) {
@@ -201,7 +206,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         anchors: new PrismaAnchorRepository(prisma),
         webhooks: new PrismaWebhookRepository(prisma),
         conversions: new PrismaConversionRepository(prisma),
-        analytics: new PrismaClickAnalytics(prisma),
+        analytics: new PrismaClickAnalytics(prisma, env.ANALYTICS_ROLLUP_AFTER_DAYS),
         scans: new PrismaScanRepository(prisma),
         securityEvents: new PrismaSecurityEventRepository(prisma),
         abuseReports: new PrismaAbuseReportRepository(prisma),
@@ -210,6 +215,8 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         accounts: new PrismaAccountRepository(prisma),
         securityPolicies: new PrismaSecurityPolicyRepository(prisma),
         detectionRules: new PrismaDetectionRulesRepository(prisma),
+        folders: new PrismaLinkFolderRepository(prisma),
+        marketingCampaigns: new PrismaMarketingCampaignRepository(prisma),
         domains: new PrismaCustomDomainRepository(prisma),
     };
     const sessions = new SessionTokens(derivedKey("session"), env.ADMIN_API_KEY);
@@ -224,6 +231,11 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         overrides.dns ?? new NodeDnsTxtResolver(),
         new URL(env.PUBLIC_BASE_URL).hostname.toLowerCase(),
         logger,
+        overrides.domainHosting !== undefined
+            ? overrides.domainHosting
+            : env.RENDER_API_KEY && env.RENDER_SERVICE_ID
+              ? new RenderDomainHosting(env.RENDER_API_KEY, env.RENDER_SERVICE_ID, logger)
+              : null,
     );
 
     const publicUrl = new URL(env.PUBLIC_BASE_URL);
@@ -281,8 +293,8 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     const useCases = {
         accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
         workspaces: new WorkspaceAdmin(repos.accounts),
-        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains),
-        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains),
+        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains, repos.folders, audit),
+        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains, repos.folders),
         configureWebhook: new ConfigureWebhookUseCase(repos.links, webhookPolicy),
         resolveRedirect: new ResolveRedirectUseCase(
             repos.links,
@@ -300,6 +312,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         processClick: new ProcessClickUseCase(repos.clicks, repos.links, geo, eventBus, emitter, logger),
         getLinkStats: new GetLinkStatsUseCase(repos.links, repos.analytics, repos.webhooks),
         getOverview: new GetOverviewUseCase(repos.analytics),
+        rollupClicks: new RollupClicksUseCase(repos.analytics),
         trackConversion: new TrackConversionUseCase(repos.clicks, repos.links, repos.conversions, emitter),
         deliverWebhook: new DeliverWebhookUseCase(repos.webhooks, repos.links, webhookPolicy, webhookTransport),
         redeliverWebhook: new RedeliverWebhookUseCase(repos.webhooks, repos.links, jobs),
@@ -402,6 +415,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         sessions,
         policies,
         detection,
+        linkGroups: new LinkGroups(repos.folders, repos.marketingCampaigns, repos.links, repos.analytics),
         metrics,
         domains,
         scanner,

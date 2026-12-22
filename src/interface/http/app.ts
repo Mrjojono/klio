@@ -19,6 +19,7 @@ import { registerErrorHandling } from "./errors";
 import { anchorRoutes } from "./routes/anchors.routes";
 import { campaignRoutes } from "./routes/campaigns.routes";
 import { linkRoutes } from "./routes/links.routes";
+import { linkGroupRoutes } from "./routes/linkGroups.routes";
 import { publicRoutes } from "./routes/public.routes";
 import { securityRoutes } from "./routes/security.routes";
 import { trackingRoutes } from "./routes/tracking.routes";
@@ -143,6 +144,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
             await api.register(workspaceRoutes(c));
             await api.register(domainRoutes(c));
             await api.register(linkRoutes(c));
+            await api.register(linkGroupRoutes(c));
             await api.register(trackingRoutes(c));
             await api.register(webhookRoutes(c));
             await api.register(anchorRoutes(c));

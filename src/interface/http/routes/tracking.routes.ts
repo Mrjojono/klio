@@ -1,12 +1,14 @@
 import { Readable } from "node:stream";
+import { csvCell } from "../csv";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { CLICKS_CHANNEL } from "../../../application/clicks/ProcessClick";
 import { resolveLink } from "../../../application/links/resolveLink";
 import { clickView } from "../../../application/views";
 import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
-import { ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse } from "../responses";
-import { ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, StatsQuery } from "../schemas";
+import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, LinkStatsResponse, OverviewResponse, TopLinkPageResponse } from "../responses";
+import { resolveRange } from "../../../application/stats/GetLinkStats";
+import { BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, StatsQuery, TopLinksQuery } from "../schemas";
 
 const CSV_COLUMNS = [
     "id",
@@ -40,12 +42,14 @@ const CSV_COLUMNS = [
     "userAgent",
 ] as const;
 
-function csvCell(value: unknown): string {
-    if (value === null || value === undefined) return "";
-    const s = String(value);
-    // Échappement CSV + neutralisation des formules (injection dans Excel/Sheets).
-    const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-    return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+
+const WEEK_MS = 7 * 86_400_000;
+
+/** Période d'une requête de statistiques (7 derniers jours par défaut), validée. */
+function statsRange(q: { from?: Date; to?: Date; includeBots: boolean }) {
+    const to = q.to ?? new Date();
+    const { from } = resolveRange(q.from ?? new Date(to.getTime() - WEEK_MS), to);
+    return { from, to, includeBots: q.includeBots };
 }
 
 export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
@@ -56,19 +60,67 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 schema: {
                     tags: ["stats"],
                     summary: "All links: totals, time series, top links, breakdowns (default: last 7 days)",
-                    querystring: StatsQuery,
+                    querystring: OverviewQuery,
                     response: { 200: OverviewResponse },
                 },
             },
             async (req) =>
                 c.useCases.getOverview.execute({
                     workspaceId: req.principal.workspaceId,
+                    folderId: req.query.folderId,
+                    campaignId: req.query.campaignId,
                     from: req.query.from,
                     to: req.query.to,
                     interval: req.query.interval,
                     includeBots: req.query.includeBots,
                     limit: req.query.limit,
                 }),
+        );
+
+        app.get(
+            "/analytics/breakdown",
+            {
+                schema: {
+                    tags: ["stats"],
+                    summary: "Every value of one dimension, page by page (default: last 7 days)",
+                    querystring: BreakdownQuery,
+                    response: { 200: BreakdownPageResponse },
+                },
+            },
+            async (req) => {
+                const { dimension, limit, offset, linkId, folderId, campaignId } = req.query;
+                const range = statsRange(req.query);
+                const rows = await c.repos.analytics.breakdown(
+                    { workspaceId: req.principal.workspaceId, linkId, folderId, campaignId },
+                    range,
+                    dimension,
+                    limit + 1,
+                    offset,
+                );
+                return { dimension, items: rows.slice(0, limit), hasMore: rows.length > limit };
+            },
+        );
+
+        app.get(
+            "/analytics/top-links",
+            {
+                schema: {
+                    tags: ["stats"],
+                    summary: "Links ranked by clicks, page by page (default: last 7 days)",
+                    querystring: TopLinksQuery,
+                    response: { 200: TopLinkPageResponse },
+                },
+            },
+            async (req) => {
+                const { limit, offset, folderId, campaignId } = req.query;
+                const rows = await c.repos.analytics.topLinks(
+                    { workspaceId: req.principal.workspaceId, folderId, campaignId },
+                    statsRange(req.query),
+                    limit + 1,
+                    offset,
+                );
+                return { items: rows.slice(0, limit), hasMore: rows.length > limit };
+            },
         );
 
         app.get(
