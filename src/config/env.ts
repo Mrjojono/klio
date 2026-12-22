@@ -126,6 +126,8 @@ const EnvSchema = z.object({
     /** smtp(s)://user:pass@host:port */
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().optional(),
+    /** Adresse publique de la console : lien des e-mails d'invitation (sans elle, pas d'envoi). */
+    CONSOLE_URL: z.url({ protocol: /^https?$/ }).optional(),
     /** Domaines dont les e-mails reçoivent une réponse du vérificateur (défaut : PROTECTED_DOMAINS). */
     CHECK_MAIL_ALLOWED_DOMAINS: csv.optional(),
     MAIL_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(10_000).default(60),

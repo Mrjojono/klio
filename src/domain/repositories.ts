@@ -385,6 +385,9 @@ export interface IAccountRepository {
     createInvitation(invitation: NewInvitation): Promise<Invitation>;
     findInvitationByHash(tokenHash: string): Promise<Invitation | null>;
     listInvitations(workspaceId: string): Promise<Invitation[]>;
+    findInvitation(id: string, workspaceId: string): Promise<Invitation | null>;
+    /** Nouveau jeton et nouvelle échéance ; null si l'invitation est absente ou déjà acceptée. */
+    renewInvitation(id: string, workspaceId: string, patch: Pick<Invitation, "tokenHash" | "expiresAt">): Promise<Invitation | null>;
     deleteInvitation(id: string, workspaceId: string): Promise<boolean>;
     /** Marque acceptée seulement si elle ne l'était pas. */
     acceptInvitation(id: string, at: Date): Promise<boolean>;

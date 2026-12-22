@@ -2,11 +2,13 @@ import { beforeEach, describe, expect, it } from "bun:test";
 import { Accounts } from "../../src/application/accounts/Accounts";
 import { Authenticator } from "../../src/application/accounts/Authenticator";
 import { SessionTokens } from "../../src/application/accounts/tokens";
+import { InvitationMailer } from "../../src/application/accounts/InvitationMailer";
 import { WorkspaceAdmin } from "../../src/application/accounts/WorkspaceAdmin";
 import { DEFAULT_WORKSPACE_ID, type Principal } from "../../src/domain/entities/Account";
+import type { MailMessage } from "../../src/domain/services";
 import { ScryptPasswordHasher } from "../../src/infrastructure/security/ScryptPasswordHasher";
 import { authGuard, SESSION_COOKIE } from "../../src/interface/http/auth";
-import { InMemoryAccounts } from "../helpers/fakes";
+import { InMemoryAccounts, silentLogger } from "../helpers/fakes";
 
 const ADMIN_KEY = "0123456789abcdef";
 const SECRET = Buffer.alloc(32, 7);
@@ -115,6 +117,45 @@ describe("rôles", () => {
         ctx = setup();
         const user = await ctx.accounts.setup({ email: "o@example.com", name: "O", password: "correct horse battery", adminKey: ADMIN_KEY });
         owner = { userId: user.id, apiKeyId: null, workspaceId: DEFAULT_WORKSPACE_ID, role: "OWNER", superAdmin: true };
+    });
+
+    it("invitation : envoyée par e-mail, lien de la console configurée, nom échappé", async () => {
+        const { repo } = ctx;
+        const sent: MailMessage[] = [];
+        const config = { from: "klio@example.com", consoleUrl: "https://console.example.com" };
+        const send = async (m: MailMessage) => void sent.push(m);
+        const admin = new WorkspaceAdmin(repo, new InvitationMailer({ send }, config, silentLogger));
+        await repo.renameWorkspace(owner.workspaceId, "<b>Acme</b>\r\nBcc: x@example.com");
+
+        const { token, emailed } = await admin.invite(owner, "new@example.com", "MEMBER");
+        expect(emailed).toBe(true);
+        expect(sent[0]).toMatchObject({ to: "new@example.com", from: "klio@example.com" });
+        expect(sent[0]!.text).toContain(`https://console.example.com/invite?token=${encodeURIComponent(token)}`);
+        expect(sent[0]!.subject).not.toMatch(/[\r\n]/);
+        expect(sent[0]!.html).toContain("&lt;b&gt;Acme");
+        expect(sent[0]!.html).not.toContain("<b>");
+
+        // Panne d'envoi ou envoi non configuré : l'invitation existe quand même.
+        const down = new InvitationMailer({ send: () => Promise.reject(new Error("timeout")) }, config, silentLogger);
+        expect(await new WorkspaceAdmin(repo, down).invite(owner, "b@example.com", "MEMBER")).toMatchObject({ emailed: false });
+        const noConsole = new InvitationMailer({ send }, { from: config.from }, silentLogger);
+        expect(await new WorkspaceAdmin(repo, noConsole).invite(owner, "c@example.com", "MEMBER")).toMatchObject({ emailed: false });
+        expect(sent).toHaveLength(1);
+    });
+
+    it("invitation renvoyée : nouveau lien, l'ancien ne marche plus, rôle respecté", async () => {
+        const first = await ctx.admin.invite(owner, "again@example.com", "MEMBER");
+        const second = await ctx.admin.resendInvitation(owner, first.invitation.id, new Date(Date.now() + 86_400_000));
+        expect(second.invitation.expiresAt.getTime()).toBeGreaterThan(Date.now() + 7 * 86_400_000);
+        const input = { name: "New", password: "correct horse battery" };
+        await expect(ctx.accounts.acceptInvitation({ token: first.token, ...input })).rejects.toMatchObject({ code: "INVITATION_NOT_FOUND" });
+        await ctx.accounts.acceptInvitation({ token: second.token, ...input });
+        await expect(ctx.admin.resendInvitation(owner, first.invitation.id)).rejects.toMatchObject({ code: "INVITATION_NOT_FOUND" });
+
+        const forOwner = await ctx.admin.invite(owner, "boss@example.com", "OWNER");
+        const adminP: Principal = { ...owner, role: "ADMIN" };
+        await expect(ctx.admin.resendInvitation(adminP, forOwner.invitation.id)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(ctx.admin.resendInvitation({ ...owner, workspaceId: "other" }, forOwner.invitation.id)).rejects.toMatchObject({ code: "INVITATION_NOT_FOUND" });
     });
 
     it("invitation : nouveau compte, rôle donné, jeton à usage unique", async () => {

@@ -182,6 +182,15 @@ export class PrismaAccountRepository implements IAccountRepository {
         });
     }
 
+    findInvitation(id: string, workspaceId: string): Promise<Invitation | null> {
+        return this.prisma.invitation.findFirst({ where: { id, workspaceId } });
+    }
+
+    async renewInvitation(id: string, workspaceId: string, patch: Pick<Invitation, "tokenHash" | "expiresAt">): Promise<Invitation | null> {
+        const { count } = await this.prisma.invitation.updateMany({ where: { id, workspaceId, acceptedAt: null }, data: patch });
+        return count === 1 ? this.findInvitation(id, workspaceId) : null;
+    }
+
     async deleteInvitation(id: string, workspaceId: string): Promise<boolean> {
         const { count } = await this.prisma.invitation.deleteMany({ where: { id, workspaceId } });
         return count === 1;

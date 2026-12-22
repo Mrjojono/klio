@@ -96,9 +96,9 @@ export function presentMember(m: MemberView) {
     return { userId: m.userId, email: m.email, name: m.name, role: m.role, createdAt: m.createdAt };
 }
 
-/** Le jeton n'est présent qu'à la création. */
-export function presentInvitation(i: Invitation, token?: string) {
-    return { id: i.id, email: i.email, role: i.role, createdAt: i.createdAt, expiresAt: i.expiresAt, ...(token ? { token } : {}) };
+/** Le jeton n'est présent qu'à la création et au renvoi. */
+export function presentInvitation(i: Invitation, sent?: { token: string; emailed: boolean }) {
+    return { id: i.id, email: i.email, role: i.role, createdAt: i.createdAt, expiresAt: i.expiresAt, ...(sent ? { token: sent.token, emailed: sent.emailed } : {}) };
 }
 
 /** Jamais l'empreinte ; la clé complète seulement à la création. */
