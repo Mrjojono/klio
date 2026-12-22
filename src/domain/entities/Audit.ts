@@ -13,6 +13,7 @@ export const AUDIT_KINDS = [
     "registry.alert",
     "policy.changed",
     "detection.changed",
+    "alerts.changed",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 

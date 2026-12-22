@@ -25,6 +25,7 @@ import type { DetectionRules } from "./domain/security/rules";
 import { DetectionRulesService } from "./application/security/DetectionRulesService";
 import { LinkGroups } from "./application/links/LinkGroups";
 import { RenderDomainHosting } from "./infrastructure/hosting/RenderDomainHosting";
+import { ClickSpikeAdmin, DetectClickSpikesUseCase, SpikeMailer } from "./application/stats/ClickSpikes";
 import { RollupClicksUseCase } from "./application/stats/RollupClicks";
 import { PrismaLinkFolderRepository, PrismaMarketingCampaignRepository } from "./infrastructure/persistence/PrismaLinkGroupRepositories";
 import { PrismaDetectionRulesRepository } from "./infrastructure/persistence/PrismaDetectionRulesRepository";
@@ -83,6 +84,7 @@ import { PrismaLinkRepository } from "./infrastructure/persistence/PrismaLinkRep
 import { PrismaWebhookRepository } from "./infrastructure/persistence/PrismaWebhookRepository";
 import { BullMQJobQueue } from "./infrastructure/queue/BullMQJobQueue";
 import { RedisEventBus } from "./infrastructure/realtime/RedisEventBus";
+import { PrismaClickSpikeRepository } from "./infrastructure/persistence/PrismaClickSpikeRepository";
 import { NodemailerMailer } from "./infrastructure/mail/NodemailerMailer";
 import { PrismaCampaignRepository } from "./infrastructure/persistence/PrismaCampaignRepository";
 import {
@@ -217,6 +219,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         securityPolicies: new PrismaSecurityPolicyRepository(prisma),
         detectionRules: new PrismaDetectionRulesRepository(prisma),
         folders: new PrismaLinkFolderRepository(prisma),
+        clickSpikes: new PrismaClickSpikeRepository(prisma),
         marketingCampaigns: new PrismaMarketingCampaignRepository(prisma),
         domains: new PrismaCustomDomainRepository(prisma),
     };
@@ -314,6 +317,14 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         getLinkStats: new GetLinkStatsUseCase(repos.links, repos.analytics, repos.webhooks),
         getOverview: new GetOverviewUseCase(repos.analytics),
         rollupClicks: new RollupClicksUseCase(repos.analytics),
+        detectClickSpikes: new DetectClickSpikesUseCase(
+            repos.clickSpikes,
+            repos.links,
+            emitter,
+            alerts,
+            new SpikeMailer(mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, repos.accounts, logger),
+            logger,
+        ),
         trackConversion: new TrackConversionUseCase(repos.clicks, repos.links, repos.conversions, emitter),
         deliverWebhook: new DeliverWebhookUseCase(repos.webhooks, repos.links, webhookPolicy, webhookTransport),
         redeliverWebhook: new RedeliverWebhookUseCase(repos.webhooks, repos.links, jobs),
@@ -416,6 +427,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         sessions,
         policies,
         detection,
+        clickSpikes: new ClickSpikeAdmin(repos.clickSpikes, audit),
         linkGroups: new LinkGroups(repos.folders, repos.marketingCampaigns, repos.links, repos.analytics),
         metrics,
         domains,

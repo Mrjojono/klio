@@ -282,6 +282,16 @@ export const CampaignLinksBody = z.object({
     remove: z.array(z.string().min(1).max(64)).max(500).optional(),
 });
 
+export const ClickSpikesQuery = PageQuery.extend({ status: z.enum(["open", "reviewed"]).optional() });
+export const ClickAlertSettingsBody = z.object({
+    enabled: z.boolean(),
+    /** Alerte à partir de N fois le trafic habituel du lien… */
+    factor: z.number().int().min(2).max(1_000),
+    /** …et d'au moins ce nombre de clics en dix minutes. */
+    minClicks: z.number().int().min(10).max(1_000_000),
+    emailAdmins: z.boolean(),
+});
+
 export const CampaignListQuery = PageQuery.extend({ q: z.string().max(100).optional() });
 
 export const CampaignStatsQuery = z.object({

@@ -1,11 +1,4 @@
-import type {
-    Anchor as PrismaAnchor,
-    ClickEvent as PrismaClick,
-    Conversion as PrismaConversion,
-    Link as PrismaLink,
-    Prisma,
-    WebhookDelivery as PrismaDelivery,
-} from "@prisma/client";
+import { type Anchor as PrismaAnchor, type ClickEvent as PrismaClick, type Conversion as PrismaConversion, type Link as PrismaLink, Prisma, type WebhookDelivery as PrismaDelivery } from "@prisma/client";
 import { AnchorStatus, type Anchor } from "../../domain/entities/Anchor";
 import type { ClickEvent, NetworkType } from "../../domain/entities/ClickEvent";
 import { ConversionType, type Conversion } from "../../domain/entities/Conversion";
@@ -119,4 +112,8 @@ export function paginate<T extends { id: string }>(rows: T[], limit: number) {
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
     return { items, nextCursor: hasMore ? items.at(-1)!.id : null };
+}
+
+export function isUniqueViolation(err: unknown): boolean {
+    return err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002";
 }

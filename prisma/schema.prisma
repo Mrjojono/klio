@@ -39,6 +39,8 @@ model Workspace {
   auditEntries       AuditEntry[]
   securityPolicy     SecurityPolicy?
   detectionRules     DetectionRules?
+  clickAlerts        ClickAlertSettings?
+  clickSpikes        ClickSpike[]
   folders            LinkFolder[]
   marketingCampaigns MarketingCampaign[]
   domains            Domain[]
@@ -213,6 +215,7 @@ model Link {
   campaigns      MarketingCampaignLink[]
   dailyStats     ClickDaily[]
   dimensionStats ClickDailyDimension[]
+  clickSpikes    ClickSpike[]
   clicks         ClickEvent[]
   webhooks       WebhookDelivery[]
   conversions    Conversion[]
@@ -305,6 +308,45 @@ model ClickDailyDimension {
   @@id([day, linkId, dimension, value])
   @@index([workspaceId, dimension, day])
   @@index([linkId, dimension, day])
+}
+
+/// Alertes de pics de clics (ADR-013). Une ligne par workspace, créée par trigger avec les
+/// valeurs de départ ci-dessous ; modifiable depuis la console et l'API.
+model ClickAlertSettings {
+  workspaceId String   @id
+  enabled     Boolean  @default(true)
+  factor      Int      @default(10)
+  minClicks   Int      @default(100)
+  emailAdmins Boolean  @default(true)
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+/// Activité inhabituelle d'un lien : un signal à examiner, sans effet sur le lien.
+model ClickSpike {
+  id               String    @id @default(uuid())
+  workspaceId      String
+  linkId           String
+  /// Égal à linkId tant que le pic dure, puis null : un seul pic ouvert par lien.
+  openLinkId       String?   @unique
+  startedAt        DateTime
+  lastSeenAt       DateTime
+  endedAt          DateTime?
+  peakClicks       Int
+  peakBotClicks    Int
+  usualClicks      Float
+  topCountry       String?
+  topReferer       String?
+  topNetwork       String?
+  reviewedAt       DateTime?
+  reviewedByUserId String?
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  link      Link      @relation(fields: [linkId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, startedAt])
+  @@index([linkId])
 }
 
 model ClickEvent {

@@ -1,5 +1,6 @@
 import type { CustomDomain } from "./entities/Domain";
 import type { SecurityPolicy } from "./security/policy";
+import type { ClickAlertSettings, ClickSpike, ClickSpikeView, SpikeCandidate } from "./clickSpikes";
 import type { ApiKey, Invitation, MemberView, Membership, User, Workspace, WorkspaceRole, WorkspaceWithRole } from "./entities/Account";
 import type { Anchor } from "./entities/Anchor";
 import type { AuditEntry, AuditKind } from "./entities/Audit";
@@ -288,6 +289,25 @@ export interface ICustomDomainRepository {
 // --- Politiques de sécurité (ADR-007) -------------------------------------------------
 
 export type StoredSecurityPolicy = SecurityPolicy & { updatedAt: Date; updatedByUserId: string | null };
+
+export type SpikeOrigins = Pick<ClickSpike, "topCountry" | "topReferer" | "topNetwork">;
+export type NewClickSpike = Omit<ClickSpike, "id" | "endedAt" | "reviewedAt" | "reviewedByUserId">;
+
+export interface IClickSpikeRepository {
+    /** Liens au-dessus du minimum de leur workspace entre `from` et `to` (alertes actives seulement). */
+    candidates(from: Date, to: Date): Promise<SpikeCandidate[]>;
+    activeFor(linkIds: string[]): Promise<ClickSpike[]>;
+    origins(linkId: string, from: Date, to: Date): Promise<SpikeOrigins>;
+    /** Null si un pic est déjà ouvert pour ce lien. */
+    open(spike: NewClickSpike): Promise<ClickSpike | null>;
+    extend(id: string, window: { clicks: number; botClicks: number }, at: Date): Promise<void>;
+    /** Referme les pics non revus depuis `before`. */
+    closeQuiet(before: Date): Promise<number>;
+    list(query: PageQuery & { workspaceId: string; status?: "open" | "reviewed" }): Promise<Page<ClickSpikeView>>;
+    review(id: string, workspaceId: string, userId: string | null, at: Date): Promise<ClickSpikeView | null>;
+    settings(workspaceId: string): Promise<ClickAlertSettings>;
+    saveSettings(workspaceId: string, input: ClickAlertSettings): Promise<ClickAlertSettings>;
+}
 
 export interface ISecurityPolicyRepository {
     find(workspaceId: string): Promise<StoredSecurityPolicy | null>;

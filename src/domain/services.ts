@@ -12,6 +12,7 @@ export type SecurityAlertType =
     | "threat.blocked"
     | "threat.bypassed"
     | "link.blocked"
+    | "link.click_spike"
     | "abuse.reported"
     | "campaign.reported"
     | "registry.unknown_root"
