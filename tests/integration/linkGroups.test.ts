@@ -312,7 +312,10 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         await convert(direct[0]!, { type: "LEAD" });
         await convert(direct[1]!, { type: "CUSTOM", name: "demo" });
 
-        const base = `/api/analytics/conversions?linkId=${link.id}&dimension=refererHost`;
+        // Fin explicite : par défaut elle vaut « maintenant », borne exclue, et la dernière
+        // conversion peut dater de la même milliseconde.
+        const to = new Date(Date.now() + 60_000).toISOString();
+        const base = `/api/analytics/conversions?linkId=${link.id}&dimension=refererHost&to=${to}`;
         // Au-delà d'un entier 32 bits ; un prospect n'est pas du chiffre d'affaires.
         const revenue = [{ currency: "EUR", amount: 4_000_000_000 }, { currency: "USD", amount: 500 }];
         const expected = {
