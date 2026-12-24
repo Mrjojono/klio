@@ -2,7 +2,7 @@ import { SECURITY_MODES } from "../../domain/security/policy";
 import { z } from "zod";
 import { ConversionType } from "../../domain/entities/Conversion";
 import { LinkStatus } from "../../domain/entities/Link";
-import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
+import { DeliveryStatus, WEBHOOK_EVENTS } from "../../domain/entities/WebhookDelivery";
 import { DEVICE_TYPES } from "../../domain/routing";
 import { AUDIT_KINDS } from "../../domain/entities/Audit";
 import { DIMENSIONS, INTERVALS } from "../../domain/analytics";
@@ -185,6 +185,12 @@ export const WebhookBody = z.object({
     url: HttpUrl,
     secret: z.string().min(16).max(200).optional(),
 });
+
+/** `webhook.test` ne s'abonne pas : il est envoyé à la demande. */
+const SubscribedEvents = z.array(z.enum(WEBHOOK_EVENTS).exclude(["webhook.test"])).min(1).transform((e) => [...new Set(e)]);
+
+export const WebhookEndpointBody = z.object({ url: HttpUrl, events: SubscribedEvents, enabled: z.boolean().default(true) });
+export const WebhookEndpointPatch = z.object({ url: HttpUrl.optional(), events: SubscribedEvents.optional(), enabled: z.boolean().optional() });
 
 export const ConversionBody = z.object({
     clickId: z.uuid().describe("Value of the klio_id parameter received on the destination page"),

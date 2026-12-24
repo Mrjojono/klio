@@ -1,4 +1,5 @@
 import type { ReportSchedule } from "./reports";
+import type { WebhookEndpoint } from "./entities/WebhookEndpoint";
 import type { WebhookAlertSettings, WebhookOutage } from "./webhookAlerts";
 import type { CustomDomain } from "./entities/Domain";
 import type { SecurityPolicy } from "./security/policy";
@@ -21,7 +22,7 @@ import type {
     SecurityEvent,
     UrlScan,
 } from "./entities/Security";
-import type { DeliveryStatus, WebhookDelivery } from "./entities/WebhookDelivery";
+import type { DeliveryStatus, WebhookDelivery, WebhookEvent } from "./entities/WebhookDelivery";
 import type { DetectionRules, WorkspaceDetection } from "./security/rules";
 import type { LinkFolder, MarketingCampaign, WithLinkCount } from "./entities/LinkGroups";
 
@@ -142,7 +143,7 @@ export interface IAnchorRepository {
 export type NewWebhookDelivery = Pick<
     WebhookDelivery,
     "id" | "linkId" | "clickId" | "event" | "payload"
->;
+> & { endpointId?: string | null };
 
 export type WebhookDeliveryStats = {
     total: number;
@@ -151,6 +152,20 @@ export type WebhookDeliveryStats = {
     pending: number;
     lastDeliveryAt: Date | null;
 };
+
+export type NewWebhookEndpoint = Pick<WebhookEndpoint, "workspaceId" | "url" | "secret" | "events" | "enabled">;
+
+export interface IWebhookEndpointRepository {
+    list(workspaceId: string): Promise<WebhookEndpoint[]>;
+    findById(id: string): Promise<WebhookEndpoint | null>;
+    /** Adresses actives du workspace abonnées à cet événement. */
+    subscribed(workspaceId: string, event: WebhookEvent): Promise<WebhookEndpoint[]>;
+    create(input: NewWebhookEndpoint): Promise<WebhookEndpoint>;
+    update(id: string, input: Partial<Pick<WebhookEndpoint, "url" | "events" | "enabled">>): Promise<WebhookEndpoint>;
+    delete(id: string): Promise<void>;
+}
+
+export type WorkspaceDelivery = WebhookDelivery & { linkCode: string | null; endpointHost: string | null };
 
 export interface IWebhookRepository {
     create(delivery: NewWebhookDelivery): Promise<WebhookDelivery>;
@@ -166,7 +181,7 @@ export interface IWebhookRepository {
     listByWorkspace(
         workspaceId: string,
         query: PageQuery & { status?: DeliveryStatus },
-    ): Promise<Page<WebhookDelivery & { linkCode: string }>>;
+    ): Promise<Page<WorkspaceDelivery>>;
     reliability(workspaceId: string, since: Date): Promise<WebhookReliability>;
     /** Identifiants des livraisons FAILED du workspace (toutes, ou parmi `ids`), au plus `limit`. */
     failedIds(workspaceId: string, ids: string[] | null, limit: number): Promise<string[]>;
@@ -364,17 +379,19 @@ export interface IMarketingCampaignRepository {
 // --- Alertes de webhooks en panne (ADR-019) ------------------------------------------
 
 export type NewWebhookOutage = Omit<WebhookOutage, "id">;
-export type OpenWebhookOutage = WebhookOutage & { code: string };
+export type OpenWebhookOutage = WebhookOutage & { code: string | null; endpointHost: string | null };
+/** Ce qui a échoué : le webhook d'un lien, ou une adresse du workspace. */
+export type WebhookTargetRef = { linkId: string | null; endpointId: string | null };
 
 export interface IWebhookAlertRepository {
     settings(workspaceId: string): Promise<WebhookAlertSettings>;
     saveSettings(workspaceId: string, input: WebhookAlertSettings): Promise<WebhookAlertSettings>;
-    failuresSinceLastDelivery(linkId: string): Promise<number>;
-    /** Null si une panne est déjà ouverte pour ce lien. */
+    failuresSinceLastDelivery(target: WebhookTargetRef): Promise<number>;
+    /** Null si une panne est déjà ouverte pour cette cible. */
     open(input: NewWebhookOutage): Promise<WebhookOutage | null>;
     /** Met à jour la panne ouverte ; faux s'il n'y en a pas. */
-    extend(linkId: string, state: Pick<WebhookOutage, "failedCount" | "lastStatusCode" | "lastError">): Promise<boolean>;
-    close(linkId: string, at: Date): Promise<void>;
+    extend(target: WebhookTargetRef, state: Pick<WebhookOutage, "failedCount" | "lastStatusCode" | "lastError">): Promise<boolean>;
+    close(target: WebhookTargetRef, at: Date): Promise<void>;
     listOpen(workspaceId: string, limit: number): Promise<OpenWebhookOutage[]>;
 }
 

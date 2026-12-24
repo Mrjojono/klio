@@ -47,6 +47,7 @@ model Workspace {
   reportSchedules    ReportSchedule[]
   webhookAlerts      WebhookAlertSettings?
   webhookOutages     WebhookOutage[]
+  webhookEndpoints   WebhookEndpoint[]
 }
 
 /// Domaine personnalisé d'un workspace (ADR-008). Sert les liens une fois vérifié par DNS.
@@ -329,6 +330,24 @@ model ClickAlertSettings {
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 }
 
+/// Adresse du workspace recevant les événements de tous ses liens (ADR-020).
+model WebhookEndpoint {
+  id          String   @id @default(uuid())
+  workspaceId String
+  url         String
+  secret      String
+  events      String[]
+  enabled     Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @default(now()) @updatedAt
+
+  workspace  Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliveries WebhookDelivery[]
+  outages    WebhookOutage[]
+
+  @@index([workspaceId])
+}
+
 /// Quand un workspace est prévenu que ses webhooks échouent (ADR-019).
 model WebhookAlertSettings {
   workspaceId String   @id
@@ -344,9 +363,10 @@ model WebhookAlertSettings {
 model WebhookOutage {
   id             String    @id @default(uuid())
   workspaceId    String
-  linkId         String
-  /// Égal à linkId tant que la panne dure, puis null : une seule panne ouverte par lien.
-  openLinkId     String?   @unique
+  linkId         String?
+  endpointId     String?
+  /// Lien ou adresse visés tant que la panne dure, puis null : une seule panne ouverte par cible.
+  openKey        String?   @unique
   startedAt      DateTime
   endedAt        DateTime?
   failedCount    Int
@@ -354,10 +374,12 @@ model WebhookOutage {
   lastError      String?
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  link      Link      @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  endpoint  WebhookEndpoint? @relation(fields: [endpointId], references: [id], onDelete: Cascade)
+  link      Link?     @relation(fields: [linkId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId, endedAt])
   @@index([linkId])
+  @@index([endpointId])
 }
 
 /// Rapport envoyé par e-mail à des membres, chaque semaine ou chaque mois (ADR-018).
@@ -470,7 +492,8 @@ model ClickEvent {
 
 model WebhookDelivery {
   id             String         @id @default(uuid())
-  linkId         String
+  linkId         String?
+  endpointId     String?
   clickId        String?
   event          String
   payload        Json
@@ -482,12 +505,14 @@ model WebhookDelivery {
   createdAt      DateTime       @default(now())
   updatedAt      DateTime       @default(now()) @updatedAt
 
-  link  Link        @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  link     Link?            @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  endpoint WebhookEndpoint? @relation(fields: [endpointId], references: [id], onDelete: Cascade)
   click ClickEvent? @relation(fields: [clickId], references: [id], onDelete: SetNull)
 
   @@index([linkId, createdAt])
   @@index([linkId, status, updatedAt])
   @@index([clickId])
+  @@index([endpointId, createdAt])
 }
 
 model Conversion {

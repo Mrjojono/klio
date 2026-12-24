@@ -7,8 +7,13 @@ import type {
     PageQuery,
     WebhookDeliveryStats,
     WebhookReliability,
+    WorkspaceDelivery,
 } from "../../domain/repositories";
+import { hostOf } from "../../shared/host";
 import { paginate, toDelivery } from "./mappers";
+
+/** Une livraison appartient au workspace par son lien, ou par l'adresse visée. */
+const inWorkspace = (workspaceId: string) => ({ OR: [{ link: { workspaceId } }, { endpoint: { workspaceId } }] });
 
 export class PrismaWebhookRepository implements IWebhookRepository {
     constructor(private readonly prisma: PrismaClient) {}
@@ -47,7 +52,7 @@ export class PrismaWebhookRepository implements IWebhookRepository {
         query: PageQuery & { status?: DeliveryStatus },
     ): Promise<Page<WebhookDelivery>> {
         const rows = await this.prisma.webhookDelivery.findMany({
-            where: { linkId, status: query.status },
+            where: { linkId, endpointId: null, status: query.status },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
@@ -59,27 +64,30 @@ export class PrismaWebhookRepository implements IWebhookRepository {
     async listByWorkspace(
         workspaceId: string,
         query: PageQuery & { status?: DeliveryStatus },
-    ): Promise<Page<WebhookDelivery & { linkCode: string }>> {
+    ): Promise<Page<WorkspaceDelivery>> {
         const rows = await this.prisma.webhookDelivery.findMany({
-            where: { link: { workspaceId }, status: query.status },
-            include: { link: { select: { code: true } } },
+            where: { ...inWorkspace(workspaceId), status: query.status },
+            include: { link: { select: { code: true } }, endpoint: { select: { url: true } } },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),
         });
         const page = paginate(rows, query.limit);
-        return { items: page.items.map((r) => ({ ...toDelivery(r), linkCode: r.link.code })), nextCursor: page.nextCursor };
+        return {
+            items: page.items.map(({ link, endpoint, ...r }) => ({ ...toDelivery(r), linkCode: link?.code ?? null, endpointHost: endpoint ? hostOf(endpoint.url) : null })),
+            nextCursor: page.nextCursor,
+        };
     }
 
     async reliability(workspaceId: string, since: Date): Promise<WebhookReliability> {
-        const where = { link: { workspaceId }, createdAt: { gte: since } };
+        const where = { ...inWorkspace(workspaceId), createdAt: { gte: since } };
         const [groups, delivered, lastFailure, failing] = await Promise.all([
             this.prisma.webhookDelivery.groupBy({ by: ["status"], where, _count: { _all: true } }),
             this.prisma.webhookDelivery.aggregate({ where: { ...where, status: "DELIVERED" }, _avg: { attempts: true } }),
             this.prisma.webhookDelivery.findFirst({ where: { ...where, status: "FAILED" }, orderBy: { updatedAt: "desc" }, select: { updatedAt: true } }),
             this.prisma.webhookDelivery.groupBy({
                 by: ["linkId"],
-                where: { ...where, status: "FAILED" },
+                where: { ...where, status: "FAILED", endpointId: null, linkId: { not: null } },
                 _count: { _all: true },
                 orderBy: { _count: { linkId: "desc" } },
                 take: 5,
@@ -89,7 +97,7 @@ export class PrismaWebhookRepository implements IWebhookRepository {
         const ok = count("DELIVERED");
         const ko = count("FAILED");
         const pending = count("PENDING");
-        const codes = await this.prisma.link.findMany({ where: { id: { in: failing.map((f) => f.linkId) } }, select: { id: true, code: true } });
+        const codes = await this.prisma.link.findMany({ where: { id: { in: failing.map((f) => f.linkId!) } }, select: { id: true, code: true } });
         return {
             since,
             total: ok + ko + pending,
@@ -100,7 +108,7 @@ export class PrismaWebhookRepository implements IWebhookRepository {
             avgAttempts: delivered._avg.attempts,
             lastFailureAt: lastFailure?.updatedAt ?? null,
             failingLinks: failing.map((f) => ({
-                linkId: f.linkId,
+                linkId: f.linkId!,
                 code: codes.find((c) => c.id === f.linkId)?.code ?? "",
                 failed: f._count._all,
             })),
@@ -109,7 +117,7 @@ export class PrismaWebhookRepository implements IWebhookRepository {
 
     async failedIds(workspaceId: string, ids: string[] | null, limit: number): Promise<string[]> {
         const rows = await this.prisma.webhookDelivery.findMany({
-            where: { link: { workspaceId }, status: "FAILED", ...(ids ? { id: { in: ids } } : {}) },
+            where: { ...inWorkspace(workspaceId), status: "FAILED", ...(ids ? { id: { in: ids } } : {}) },
             orderBy: { createdAt: "asc" },
             take: limit,
             select: { id: true },
@@ -121,11 +129,11 @@ export class PrismaWebhookRepository implements IWebhookRepository {
         const [groups, last] = await Promise.all([
             this.prisma.webhookDelivery.groupBy({
                 by: ["status"],
-                where: { linkId },
+                where: { linkId, endpointId: null },
                 _count: { _all: true },
             }),
             this.prisma.webhookDelivery.findFirst({
-                where: { linkId },
+                where: { linkId, endpointId: null },
                 orderBy: { createdAt: "desc" },
                 select: { createdAt: true },
             }),

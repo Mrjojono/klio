@@ -15,6 +15,7 @@ export const AUDIT_KINDS = [
     "detection.changed",
     "alerts.changed",
     "report.changed",
+    "webhook.changed",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 

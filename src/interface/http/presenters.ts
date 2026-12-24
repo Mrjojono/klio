@@ -52,6 +52,7 @@ export function presentDelivery(d: WebhookDelivery) {
     return {
         id: d.id,
         event: d.event,
+        endpointId: d.endpointId,
         clickId: d.clickId,
         status: d.status,
         attempts: d.attempts,

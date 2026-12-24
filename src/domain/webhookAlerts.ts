@@ -9,7 +9,8 @@ export type WebhookAlertSettings = {
 export type WebhookOutage = {
     id: string;
     workspaceId: string;
-    linkId: string;
+    linkId: string | null;
+    endpointId: string | null;
     startedAt: Date;
     failedCount: number;
     lastStatusCode: number | null;

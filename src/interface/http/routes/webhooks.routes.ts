@@ -8,13 +8,16 @@ import {
     DeliveryPageResponse,
     DeliveryResponse,
     WebhookAlertSettingsResponse,
+    CreatedWebhookEndpointResponse,
+    WebhookEndpointListResponse,
+    WebhookEndpointResponse,
     WebhookOutageListResponse,
     LinkResponse,
     QueuedResponse,
     WebhookReliabilityResponse,
     WorkspaceDeliveryPageResponse,
 } from "../responses";
-import { DeliveriesQuery, LinkParams, WebhookAlertSettingsBody, WebhookBody } from "../schemas";
+import { DeliveriesQuery, IdParams, LinkParams, WebhookAlertSettingsBody, WebhookBody, WebhookEndpointBody, WebhookEndpointPatch } from "../schemas";
 
 export function webhookRoutes(c: Container): FastifyPluginAsyncZod {
     const tags = ["webhooks"];
@@ -53,7 +56,7 @@ export function webhookRoutes(c: Container): FastifyPluginAsyncZod {
             { schema: { tags, summary: "Send a webhook.test event", params: LinkParams, response: { 202: DeliveryResponse } } },
             async (req, reply) => {
                 const link = await resolveLink(c.repos.links, req.params.ref, req.principal);
-                const delivery = await c.emitter.emit(link, "webhook.test", { message: "Hello from Klio" });
+                const delivery = await c.emitter.testLink(link);
                 if (!delivery) throw new BusinessRuleError("WEBHOOK_NOT_CONFIGURED", "This link has no webhook");
                 return reply.code(202).send(presentDelivery(delivery));
             },
@@ -92,7 +95,10 @@ export function webhookRoutes(c: Container): FastifyPluginAsyncZod {
             },
             async (req) => {
                 const page = await c.repos.webhooks.listByWorkspace(req.principal.workspaceId, req.query);
-                return { items: page.items.map((d) => ({ ...presentDelivery(d), linkCode: d.linkCode })), nextCursor: page.nextCursor };
+                return {
+                    items: page.items.map((d) => ({ ...presentDelivery(d), linkCode: d.linkCode, endpointHost: d.endpointHost })),
+                    nextCursor: page.nextCursor,
+                };
             },
         );
 
@@ -107,6 +113,42 @@ export function webhookRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => c.repos.webhooks.reliability(req.principal.workspaceId, new Date(Date.now() - req.query.days * 86_400_000)),
+        );
+
+        // --- Adresses du workspace : événements de tous les liens (ADR-020) ----------------
+
+        const admin = { role: "ADMIN" } as const;
+
+        app.get(
+            "/workspace/webhooks",
+            { schema: { tags, summary: "Webhooks of the workspace", response: { 200: WebhookEndpointListResponse } }, config: admin },
+            async (req) => ({ items: await c.workspaceWebhooks.list(req.principal) }),
+        );
+
+        app.post(
+            "/workspace/webhooks",
+            {
+                schema: { tags, summary: "Add a workspace webhook (the signing secret is returned once)", body: WebhookEndpointBody, response: { 201: CreatedWebhookEndpointResponse } },
+                config: admin,
+            },
+            async (req, reply) => reply.code(201).send(await c.workspaceWebhooks.create(req.principal, req.body)),
+        );
+
+        app.patch(
+            "/workspace/webhooks/:id",
+            { schema: { tags, params: IdParams, body: WebhookEndpointPatch, response: { 200: WebhookEndpointResponse } }, config: admin },
+            async (req) => c.workspaceWebhooks.update(req.principal, req.params.id, req.body),
+        );
+
+        app.delete("/workspace/webhooks/:id", { schema: { tags, params: IdParams }, config: admin }, async (req, reply) => {
+            await c.workspaceWebhooks.remove(req.principal, req.params.id);
+            return reply.code(204).send();
+        });
+
+        app.post(
+            "/workspace/webhooks/:id/test",
+            { schema: { tags, summary: "Send a webhook.test event", params: IdParams, response: { 202: DeliveryResponse } }, config: admin },
+            async (req, reply) => reply.code(202).send(presentDelivery(await c.workspaceWebhooks.test(req.principal, req.params.id))),
         );
 
         app.get(

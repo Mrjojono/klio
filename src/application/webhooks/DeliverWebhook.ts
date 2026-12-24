@@ -1,10 +1,12 @@
 import type { Scope } from "../../domain/entities/Account";
 import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
 import { BusinessRuleError, NotFoundError } from "../../domain/errors";
-import type { ILinkRepository, IWebhookRepository } from "../../domain/repositories";
+import type { Link } from "../../domain/entities/Link";
+import type { ILinkRepository, IWebhookEndpointRepository, IWebhookRepository } from "../../domain/repositories";
+import { hostOf } from "../../shared/host";
 import type { IJobQueue, IWebhookTransport, IWebhookUrlPolicy } from "../../domain/services";
 import { resolveLink } from "../links/resolveLink";
-import type { WebhookHealth } from "./WebhookHealth";
+import type { DeliveryTarget, WebhookHealth } from "./WebhookHealth";
 
 export type DeliveryOutcome = "delivered" | "retry" | "failed" | "skipped";
 
@@ -15,6 +17,7 @@ export class DeliverWebhookUseCase {
         private readonly policy: IWebhookUrlPolicy,
         private readonly transport: IWebhookTransport,
         private readonly health: WebhookHealth | null = null,
+        private readonly endpoints: Pick<IWebhookEndpointRepository, "findById"> | null = null,
     ) {}
 
     async execute(input: { deliveryId: string; finalAttempt: boolean }): Promise<DeliveryOutcome> {
@@ -33,15 +36,15 @@ export class DeliverWebhookUseCase {
             return "failed" as const;
         };
 
-        const link = await this.links.findById(delivery.linkId);
-        if (!link?.webhookUrl || !link.webhookSecret) return fail("Webhook no longer configured");
+        const target = await this.target(delivery.endpointId, delivery.linkId);
+        if (!target) return fail("Webhook no longer configured");
 
         try {
-            await this.policy.assertAllowed(link.webhookUrl);
+            await this.policy.assertAllowed(target.url);
         } catch (err) {
             if (!(err instanceof BusinessRuleError)) throw err;
             const outcome = await fail(err.message);
-            await this.health?.failed(link, null, err.message);
+            await this.health?.failed(target, null, err.message);
             return outcome;
         }
 
@@ -49,8 +52,8 @@ export class DeliverWebhookUseCase {
         let error: string | null = null;
         try {
             ({ statusCode } = await this.transport.send({
-                url: link.webhookUrl,
-                secret: link.webhookSecret,
+                url: target.url,
+                secret: target.secret,
                 payload: delivery.payload,
             }));
             if (statusCode < 200 || statusCode >= 300) error = `HTTP ${statusCode}`;
@@ -66,13 +69,13 @@ export class DeliverWebhookUseCase {
                 lastError: null,
                 deliveredAt: new Date(),
             });
-            await this.health?.delivered(link.id);
+            await this.health?.delivered(target);
             return "delivered";
         }
 
         if (input.finalAttempt) {
             const outcome = await fail(error, statusCode);
-            await this.health?.failed(link, statusCode, error);
+            await this.health?.failed(target, statusCode, error);
             return outcome;
         }
 
@@ -84,6 +87,18 @@ export class DeliverWebhookUseCase {
             deliveredAt: null,
         });
         return "retry";
+    }
+
+    /** Destinataire actuel : adresse du workspace, sinon webhook du lien. */
+    private async target(endpointId: string | null, linkId: string | null): Promise<(DeliveryTarget & { url: string; secret: string }) | null> {
+        if (endpointId) {
+            const e = await this.endpoints?.findById(endpointId);
+            if (!e?.enabled) return null;
+            return { workspaceId: e.workspaceId, linkId: null, endpointId: e.id, label: hostOf(e.url), url: e.url, secret: e.secret };
+        }
+        const link: Link | null = linkId ? await this.links.findById(linkId) : null;
+        if (!link?.webhookUrl || !link.webhookSecret) return null;
+        return { workspaceId: link.workspaceId, linkId: link.id, endpointId: null, label: `/${link.code}`, url: link.webhookUrl, secret: link.webhookSecret };
     }
 }
 
