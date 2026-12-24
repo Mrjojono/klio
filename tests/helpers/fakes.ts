@@ -193,6 +193,7 @@ export class InMemoryWebhooks implements IWebhookRepository {
     async create(d: NewWebhookDelivery) {
         const row: WebhookDelivery = {
             ...d,
+            endpointId: d.endpointId ?? null,
             status: DeliveryStatus.PENDING,
             attempts: 0,
             lastStatusCode: null,
@@ -220,7 +221,7 @@ export class InMemoryWebhooks implements IWebhookRepository {
         return { total: 0, delivered: 0, failed: 0, pending: 0, lastDeliveryAt: null };
     }
     async listByWorkspace() {
-        return { items: [...this.rows.values()].map((d) => ({ ...d, linkCode: "" })), nextCursor: null };
+        return { items: [...this.rows.values()].map((d) => ({ ...d, linkCode: "", endpointHost: null })), nextCursor: null };
     }
     async reliability(_workspaceId: string, since: Date) {
         return { since, total: 0, delivered: 0, failed: 0, pending: 0, successRate: null, avgAttempts: null, lastFailureAt: null, failingLinks: [] };

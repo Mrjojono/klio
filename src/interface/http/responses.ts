@@ -483,6 +483,7 @@ export const QueuedResponse = z.object({ queued: z.literal(true) });
 export const DeliveryResponse = z.object({
     id: z.string(),
     event: z.string(),
+    endpointId: z.string().nullable(),
     clickId: z.string().nullable(),
     status: z.enum(["PENDING", "DELIVERED", "FAILED"]),
     attempts: z.number(),
@@ -493,7 +494,7 @@ export const DeliveryResponse = z.object({
     payload: z.record(z.string(), z.unknown()),
 });
 export const DeliveryPageResponse = Page(DeliveryResponse);
-export const WorkspaceDeliveryPageResponse = Page(DeliveryResponse.extend({ linkCode: z.string() }));
+export const WorkspaceDeliveryPageResponse = Page(DeliveryResponse.extend({ linkCode: z.string().nullable(), endpointHost: z.string().nullable() }));
 
 export const WebhookReliabilityResponse = z.object({
     since: DateTime,
@@ -800,8 +801,10 @@ export const WebhookOutageListResponse = z.object({
     items: z.array(
         z.object({
             id: z.string(),
-            linkId: z.string(),
-            code: z.string(),
+            linkId: z.string().nullable(),
+            endpointId: z.string().nullable(),
+            code: z.string().nullable(),
+            endpointHost: z.string().nullable(),
             startedAt: DateTime,
             failedCount: z.number(),
             lastStatusCode: z.number().nullable(),
@@ -809,3 +812,14 @@ export const WebhookOutageListResponse = z.object({
         }),
     ),
 });
+
+export const WebhookEndpointResponse = z.object({
+    id: z.string(),
+    url: z.string(),
+    events: z.array(z.string()),
+    enabled: z.boolean(),
+    createdAt: DateTime,
+});
+/** Le secret de signature, rendu seulement à la création. */
+export const CreatedWebhookEndpointResponse = WebhookEndpointResponse.extend({ secret: z.string() });
+export const WebhookEndpointListResponse = z.object({ items: z.array(WebhookEndpointResponse) });

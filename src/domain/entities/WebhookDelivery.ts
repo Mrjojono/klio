@@ -25,7 +25,10 @@ export type WebhookPayload = {
 
 export type WebhookDelivery = {
     id: string;
-    linkId: string;
+    /** Null pour l'essai d'une adresse de workspace. */
+    linkId: string | null;
+    /** Null pour le webhook propre à un lien. */
+    endpointId: string | null;
     clickId: string | null;
     event: WebhookEvent;
     payload: WebhookPayload;

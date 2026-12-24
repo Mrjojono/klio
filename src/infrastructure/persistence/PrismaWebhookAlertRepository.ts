@@ -1,7 +1,10 @@
 import { Prisma, type PrismaClient } from "@prisma/client";
 import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
-import type { IWebhookAlertRepository, NewWebhookOutage, OpenWebhookOutage } from "../../domain/repositories";
+import type { IWebhookAlertRepository, NewWebhookOutage, OpenWebhookOutage, WebhookTargetRef } from "../../domain/repositories";
+import { hostOf } from "../../shared/host";
 import type { WebhookAlertSettings, WebhookOutage } from "../../domain/webhookAlerts";
+
+const keyOf = (t: WebhookTargetRef) => (t.endpointId ?? t.linkId)!;
 
 const settingsOf = ({ enabled, threshold, emailAdmins }: WebhookAlertSettings): WebhookAlertSettings => ({ enabled, threshold, emailAdmins });
 
@@ -19,38 +22,39 @@ export class PrismaWebhookAlertRepository implements IWebhookAlertRepository {
         );
     }
 
-    async failuresSinceLastDelivery(linkId: string): Promise<number> {
-        const last = await this.prisma.webhookDelivery.aggregate({ where: { linkId, status: DeliveryStatus.DELIVERED }, _max: { deliveredAt: true } });
+    async failuresSinceLastDelivery({ linkId, endpointId }: WebhookTargetRef): Promise<number> {
+        const of = endpointId ? { endpointId } : { linkId, endpointId: null };
+        const last = await this.prisma.webhookDelivery.aggregate({ where: { ...of, status: DeliveryStatus.DELIVERED }, _max: { deliveredAt: true } });
         const since = last._max.deliveredAt;
-        return this.prisma.webhookDelivery.count({ where: { linkId, status: DeliveryStatus.FAILED, ...(since ? { updatedAt: { gt: since } } : {}) } });
+        return this.prisma.webhookDelivery.count({ where: { ...of, status: DeliveryStatus.FAILED, ...(since ? { updatedAt: { gt: since } } : {}) } });
     }
 
     async open(input: NewWebhookOutage): Promise<WebhookOutage | null> {
         try {
-            return await this.prisma.webhookOutage.create({ data: { ...input, openLinkId: input.linkId } });
+            return await this.prisma.webhookOutage.create({ data: { ...input, openKey: keyOf(input) } });
         } catch (err) {
             if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") return null;
             throw err;
         }
     }
 
-    async extend(linkId: string, state: Pick<WebhookOutage, "failedCount" | "lastStatusCode" | "lastError">): Promise<boolean> {
-        const { count } = await this.prisma.webhookOutage.updateMany({ where: { openLinkId: linkId }, data: state });
+    async extend(target: WebhookTargetRef, state: Pick<WebhookOutage, "failedCount" | "lastStatusCode" | "lastError">): Promise<boolean> {
+        const { count } = await this.prisma.webhookOutage.updateMany({ where: { openKey: keyOf(target) }, data: state });
         return count > 0;
     }
 
-    async close(linkId: string, at: Date): Promise<void> {
-        await this.prisma.webhookOutage.updateMany({ where: { openLinkId: linkId }, data: { openLinkId: null, endedAt: at } });
+    async close(target: WebhookTargetRef, at: Date): Promise<void> {
+        await this.prisma.webhookOutage.updateMany({ where: { openKey: keyOf(target) }, data: { openKey: null, endedAt: at } });
     }
 
     async listOpen(workspaceId: string, limit: number): Promise<OpenWebhookOutage[]> {
         const rows = await this.prisma.webhookOutage.findMany({
-            // Webhook retiré du lien : la panne n'a plus d'objet.
-            where: { workspaceId, endedAt: null, link: { webhookUrl: { not: null } } },
-            include: { link: { select: { code: true } } },
+            // Webhook retiré du lien ou adresse désactivée : la panne n'a plus d'objet.
+            where: { workspaceId, endedAt: null, OR: [{ endpointId: null, link: { webhookUrl: { not: null } } }, { endpoint: { enabled: true } }] },
+            include: { link: { select: { code: true } }, endpoint: { select: { url: true } } },
             orderBy: { startedAt: "desc" },
             take: limit,
         });
-        return rows.map(({ link, ...o }) => ({ ...o, code: link.code }));
+        return rows.map(({ link, endpoint, ...o }) => ({ ...o, code: link?.code ?? null, endpointHost: endpoint ? hostOf(endpoint.url) : null }));
     }
 }
