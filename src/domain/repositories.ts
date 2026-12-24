@@ -1,3 +1,4 @@
+import type { ReportSchedule } from "./reports";
 import type { CustomDomain } from "./entities/Domain";
 import type { SecurityPolicy } from "./security/policy";
 import type { ClickAlertSettings, ClickSpike, ClickSpikeView, SpikeCandidate } from "./clickSpikes";
@@ -357,6 +358,21 @@ export interface IMarketingCampaignRepository {
     removeLinks(campaignId: string, linkIds: string[]): Promise<void>;
     /** Campagnes d'un lien (fiche du lien). */
     forLink(linkId: string): Promise<MarketingCampaign[]>;
+}
+
+// --- Rapports planifiés (ADR-018) ----------------------------------------------------
+
+export type NewReportSchedule = Omit<ReportSchedule, "id" | "createdAt" | "lastSentAt" | "lastError">;
+
+export interface IReportScheduleRepository {
+    list(workspaceId: string): Promise<ReportSchedule[]>;
+    create(input: NewReportSchedule): Promise<ReportSchedule>;
+    /** Null si l'envoi n'existe pas dans ce workspace. */
+    delete(id: string, workspaceId: string): Promise<ReportSchedule | null>;
+    due(now: Date, limit: number): Promise<ReportSchedule[]>;
+    /** Réserve l'échéance ; faux si un autre processus l'a prise. */
+    claim(id: string, expected: Date, next: Date): Promise<boolean>;
+    markResult(id: string, sentAt: Date | null, error: string | null): Promise<void>;
 }
 
 // --- Règles de détection (ADR-010) ---------------------------------------------------

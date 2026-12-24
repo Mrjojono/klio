@@ -87,6 +87,9 @@ import { BullMQJobQueue } from "./infrastructure/queue/BullMQJobQueue";
 import { RedisEventBus } from "./infrastructure/realtime/RedisEventBus";
 import { PrismaClickSpikeRepository } from "./infrastructure/persistence/PrismaClickSpikeRepository";
 import { NodemailerMailer } from "./infrastructure/mail/NodemailerMailer";
+import { ReportSchedules } from "./application/reports/ReportSchedules";
+import { SendDueReportsUseCase } from "./application/reports/SendDueReports";
+import { PrismaReportScheduleRepository } from "./infrastructure/persistence/PrismaReportScheduleRepository";
 import { PrismaCampaignRepository } from "./infrastructure/persistence/PrismaCampaignRepository";
 import {
     PrismaAbuseReportRepository,
@@ -221,6 +224,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         detectionRules: new PrismaDetectionRulesRepository(prisma),
         folders: new PrismaLinkFolderRepository(prisma),
         clickSpikes: new PrismaClickSpikeRepository(prisma),
+        reportSchedules: new PrismaReportScheduleRepository(prisma),
         marketingCampaigns: new PrismaMarketingCampaignRepository(prisma),
         domains: new PrismaCustomDomainRepository(prisma),
     };
@@ -324,6 +328,16 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
             emitter,
             alerts,
             new SpikeMailer(mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, repos.accounts, logger),
+            logger,
+        ),
+        sendDueReports: new SendDueReportsUseCase(
+            repos.reportSchedules,
+            repos.analytics,
+            repos.marketingCampaigns,
+            repos.folders,
+            repos.accounts,
+            mailer,
+            { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL },
             logger,
         ),
         trackConversion: new TrackConversionUseCase(repos.clicks, repos.links, repos.conversions, emitter),
@@ -430,6 +444,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         policies,
         detection,
         clickSpikes: new ClickSpikeAdmin(repos.clickSpikes, audit),
+        reportSchedules: new ReportSchedules(repos.reportSchedules, repos.marketingCampaigns, repos.folders, repos.accounts, audit, mailer != null && Boolean(env.MAIL_FROM)),
         linkGroups: new LinkGroups(repos.folders, repos.marketingCampaigns, repos.links, repos.analytics),
         metrics,
         domains,
