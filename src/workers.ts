@@ -3,23 +3,34 @@ import { Worker, type Job } from "bullmq";
 import { loadEnv } from "./config/env";
 import { createContainer } from "./container";
 import type { JobMap } from "./domain/services";
+import { startTracing, withSpan } from "./infrastructure/observability/tracing";
 import { QUEUES } from "./infrastructure/queue/BullMQJobQueue";
 
 const env = loadEnv();
+const tracing = startTracing({
+    enabled: Boolean(env.OTEL_EXPORTER_OTLP_ENDPOINT),
+    serviceName: env.OTEL_SERVICE_NAME ? `${env.OTEL_SERVICE_NAME}-workers` : "klio-workers",
+});
 const c = await createContainer(env);
 const log = c.logger.child({ component: "workers" });
 const connection = c.redis;
 
+/** Un span par tâche, sans ses données. */
+const traced =
+    <J extends Job>(queue: string, run: (job: J) => unknown) =>
+    (job: J) =>
+        withSpan(`job ${queue}/${job.name}`, { "messaging.destination.name": queue, "job.attempt": job.attemptsMade + 1 }, async () => run(job));
+
 const workers = [
     new Worker<JobMap["click.process"]>(
         QUEUES.clicks,
-        (job) => c.useCases.processClick.execute(job.data),
+        traced(QUEUES.clicks, (job) => c.useCases.processClick.execute(job.data)),
         { connection, concurrency: 20 },
     ),
 
     new Worker<JobMap["webhook.deliver"]>(
         QUEUES.webhooks,
-        async (job: Job<JobMap["webhook.deliver"]>) => {
+        traced(QUEUES.webhooks, async (job: Job<JobMap["webhook.deliver"]>) => {
             const finalAttempt = job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
             const outcome = await c.useCases.deliverWebhook.execute({
                 deliveryId: job.data.deliveryId,
@@ -29,27 +40,27 @@ const workers = [
             c.metrics.webhookDeliveries.inc({ outcome });
             if (outcome === "retry") throw new Error("webhook delivery failed, will retry");
             return outcome;
-        },
+        }),
         { connection, concurrency: 10 },
     ),
 
     new Worker(
         QUEUES.maintenance,
-        (job: Job) => {
+        traced(QUEUES.maintenance, (job: Job) => {
             if (job.name === "analytics.rollup") return c.useCases.rollupClicks.execute();
             if (job.name === "analytics.spikes") return c.useCases.detectClickSpikes.execute();
             if (job.name === "reports.send") return c.useCases.sendDueReports.execute();
             return c.useCases.runMaintenance.execute();
-        },
+        }),
         { connection },
     ),
 
     // Concurrence 1 : deux lots d'ancrage ne tournent jamais en même temps.
-    new Worker(QUEUES.anchors, () => c.useCases.runAnchoring.execute(), { connection, concurrency: 1 }),
+    new Worker(QUEUES.anchors, traced(QUEUES.anchors, () => c.useCases.runAnchoring.execute()), { connection, concurrency: 1 }),
 
     new Worker(
         QUEUES.security,
-        async (job: Job) => {
+        traced(QUEUES.security, async (job: Job) => {
             switch (job.name) {
                 case "link.scan": {
                     const data = job.data as JobMap["link.scan"];
@@ -65,14 +76,14 @@ const workers = [
                 default:
                     throw new Error(`unknown security job ${job.name}`);
             }
-        },
+        }),
         { connection, concurrency: 5 },
     ),
 
     // Débit limité : un serveur SMTP refuse les rafales (et elles ressemblent à du spam).
     new Worker(
         QUEUES.mail,
-        async (job: Job) => {
+        traced(QUEUES.mail, async (job: Job) => {
             switch (job.name) {
                 case "mail.check": {
                     const data = job.data as JobMap["mail.check"];
@@ -87,7 +98,7 @@ const workers = [
                 default:
                     throw new Error(`unknown mail job ${job.name}`);
             }
-        },
+        }),
         { connection, concurrency: 2, limiter: { max: env.MAIL_RATE_PER_MINUTE, duration: 60_000 } },
     ),
 ];
@@ -168,6 +179,7 @@ async function shutdown(signal: string) {
     metricsServer?.stop();
     await Promise.all(workers.map((w) => w.close()));
     await c.close();
+    await tracing.shutdown();
     process.exit(0);
 }
 process.once("SIGINT", () => void shutdown("SIGINT"));

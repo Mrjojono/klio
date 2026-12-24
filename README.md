@@ -203,6 +203,10 @@ Une livraison est retentée avec un délai croissant. Après le dernier essai, e
 
 Les webhooks ne peuvent pas viser le réseau privé (localhost, 10.x, 169.254.169.254…), sauf avec `ALLOW_PRIVATE_WEBHOOK_URLS=true` en développement.
 
+### Webhooks du workspace
+
+En plus du webhook d'un lien, un administrateur peut ajouter jusqu'à 10 adresses qui reçoivent les événements choisis de **tous** les liens : `/api/workspace/webhooks` (liste, ajout, `PATCH`, suppression, `/:id/test`). Le secret de signature n'est rendu qu'à la création.
+
 ## Conversions
 
 Active `trackConversions` sur le lien : la destination reçoit `?klio_id=<clickId>`. Ton serveur le conserve (cookie, session), puis signale la conversion :
@@ -466,6 +470,7 @@ Chaque modification est validée (un poids manquant ou hors de 0–100 est refus
 
 ## En production
 
+- **Traces OpenTelemetry** : avec `OTEL_EXPORTER_OTLP_ENDPOINT` (OTLP/HTTP), l'API et les workers envoient un span par requête et par tâche, avec les requêtes SQL paramétrées en dessous. Jeton du collecteur dans `OTEL_EXPORTER_OTLP_HEADERS`. Ni IP, ni URL réelle, ni message d'erreur. Essai local : `docker run -p 127.0.0.1:16686:16686 -p 127.0.0.1:4318:4318 jaegertracing/all-in-one`, puis `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318` et http://127.0.0.1:16686.
 - **Métriques Prometheus** : avec `METRICS_TOKEN`, l'API expose `GET /metrics` (`Authorization: Bearer <jeton>`). On y trouve les requêtes par route et statut, les durées, les visites de liens par statut, les décisions de sécurité et la mémoire. Les workers exposent les leurs (livraisons de webhooks) sur `WORKERS_METRICS_PORT`, avec le même jeton.
 - **CI** : `.github/workflows/ci.yml` lance migrations, contrôle schéma/migrations, `typecheck`, tests (avec PostgreSQL et Redis) et tests du contrat.
 

@@ -28,6 +28,7 @@ import { trackingRoutes } from "./routes/tracking.routes";
 import { webhookRoutes } from "./routes/webhooks.routes";
 import { workspaceRoutes } from "./routes/workspaces.routes";
 import { domainRoutes } from "./routes/domains.routes";
+import { registerTracing } from "./tracing";
 
 /** Chemins servis sur un domaine personnalisé : lien, QR, mot de passe, robots. */
 const CUSTOM_DOMAIN_PATHS = /^\/(?:[A-Za-z0-9_-]{3,64}(?:\/qr)?|robots\.txt|favicon\.ico|\.well-known\/klio\/domain-check)$/;
@@ -59,6 +60,8 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
     app.setValidatorCompiler(validatorCompiler);
     app.setSerializerCompiler(serializerCompiler);
     registerErrorHandling(app);
+
+    registerTracing(app);
 
     await app.register(formbody);
 

@@ -119,6 +119,9 @@ const EnvSchema = z.object({
     SCREENSHOT_URL: z.url().optional(),
     LINK_RESCAN_HOURS: z.coerce.number().int().min(1).max(720).default(24),
     ABUSE_REPORT_THRESHOLD: z.coerce.number().int().min(1).max(1_000).default(5),
+    /** Collecteur de traces OTLP/HTTP (ADR-021) ; en-têtes dans OTEL_EXPORTER_OTLP_HEADERS. */
+    OTEL_EXPORTER_OTLP_ENDPOINT: z.url().optional(),
+    OTEL_SERVICE_NAME: z.string().min(1).optional(),
     SECURITY_WEBHOOK_URL: z.url().optional(),
     SECURITY_WEBHOOK_SECRET: z.string().regex(/^whsec_[A-Za-z0-9+/=]+$/).optional(),
 
