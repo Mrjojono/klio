@@ -177,7 +177,7 @@ export const LinkStatsResponse = z.object({
         clicksRemaining: z.number().nullable(),
         createdAt: DateTime,
     }),
-    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) }),
+    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS), timeZone: z.string() }),
     summary: z.object({
         clicks: z.number(),
         uniqueVisitors: z.number(),
@@ -386,7 +386,7 @@ const CampaignConversions = z.object({
     leadRate: z.number(),
     saleRate: z.number(),
 });
-const StatsRange = z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) });
+const StatsRange = z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS), timeZone: z.string() });
 const Series = z.array(z.object({ bucket: DateTime, clicks: z.number(), uniqueVisitors: z.number() }));
 const Summary = z.object({
     clicks: z.number(),
@@ -458,7 +458,7 @@ export const PlacesResponse = z.object({
 });
 
 export const OverviewResponse = z.object({
-    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS) }),
+    range: z.object({ from: DateTime, to: DateTime, includeBots: z.boolean(), interval: z.enum(INTERVALS), timeZone: z.string() }),
     summary: LinkStatsResponse.shape.summary,
     previous: z.object({ clicks: z.number(), uniqueVisitors: z.number() }),
     /** events: exact, from raw clicks; daily: from daily aggregates (long periods). */

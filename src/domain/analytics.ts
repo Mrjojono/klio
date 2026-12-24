@@ -1,4 +1,5 @@
-export type AnalyticsRange = { from: Date; to: Date; includeBots: boolean };
+/** `timeZone` : fuseau demandé pour les jours, semaines et mois (défaut : UTC). */
+export type AnalyticsRange = { from: Date; to: Date; includeBots: boolean; timeZone?: string };
 export const INTERVALS = ["hour", "day", "week", "month"] as const;
 export type Interval = (typeof INTERVALS)[number];
 
@@ -73,6 +74,8 @@ export type TopLinkRow = { linkId: string; code: string; targetUrl: string; clic
 export interface IClickAnalytics {
     summary(scope: AnalyticsScope, range: AnalyticsRange): Promise<AnalyticsSummary>;
     timeseries(scope: AnalyticsScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]>;
+    /** Fuseau réellement appliqué par `timeseries` : les agrégats quotidiens sont en UTC. */
+    seriesZone(scope: AnalyticsScope, range: AnalyticsRange, interval: Interval): string;
     breakdown(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset?: number): Promise<BreakdownRow[]>;
     /** Premières valeurs de plusieurs dimensions, en une seule lecture des clics. */
     breakdowns<D extends Dimension>(scope: AnalyticsScope, range: AnalyticsRange, dimensions: readonly D[], limit: number): Promise<Record<D, BreakdownRow[]>>;

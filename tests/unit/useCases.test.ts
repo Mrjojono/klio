@@ -335,6 +335,19 @@ describe("DeliverWebhookUseCase", () => {
 });
 
 describe("fillGaps", () => {
+    it("découpe les jours dans le fuseau demandé, changement d'heure compris, fin exclue", () => {
+        // Paris passe à l'heure d'été le 29 mars 2026 : ce jour dure 23 heures.
+        const from = new Date("2026-03-27T23:00:00Z");
+        const to = new Date("2026-03-30T22:00:00Z");
+        const rows = [{ bucket: new Date("2026-03-28T23:00:00Z"), clicks: 4, uniqueVisitors: 2 }];
+        const filled = fillGaps(rows, from, to, "day", "Europe/Paris");
+        expect(filled.map((r) => [r.bucket.toISOString(), r.clicks])).toEqual([
+            ["2026-03-27T23:00:00.000Z", 0],
+            ["2026-03-28T23:00:00.000Z", 4],
+            ["2026-03-29T22:00:00.000Z", 0],
+        ]);
+    });
+
     it("complète les heures sans clic", () => {
         const from = new Date("2026-01-01T00:30:00Z");
         const to = new Date("2026-01-01T03:10:00Z");

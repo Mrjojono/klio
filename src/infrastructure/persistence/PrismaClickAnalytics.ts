@@ -183,6 +183,10 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
         };
     }
 
+    seriesZone(scope: AnalyticsScope, range: AnalyticsRange, interval: Interval): string {
+        return this.useRollups(scope, range, interval) ? "UTC" : (range.timeZone ?? "UTC");
+    }
+
     async timeseries(scope: AnalyticsScope, range: AnalyticsRange, interval: Interval): Promise<TimeBucket[]> {
         if (this.useRollups(scope, range, interval)) {
             const [buckets, visitors] = await Promise.all([
@@ -200,8 +204,14 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
             ]);
             return buckets.map((b) => ({ ...b, uniqueVisitors: visitors.get(b.bucket.toISOString().slice(0, 10)) ?? 0 }));
         }
+        // "clickedAt" est en UTC sans fuseau ; les heures n'ont pas besoin du fuseau.
+        const zone = interval === "hour" ? "UTC" : this.seriesZone(scope, range, interval);
+        const bucket =
+            zone === "UTC"
+                ? Prisma.sql`date_trunc(${interval}, "clickedAt")`
+                : Prisma.sql`date_trunc(${interval}, "clickedAt" AT TIME ZONE 'UTC', ${zone})`;
         const rows = await this.prisma.$queryRaw<{ bucket: Date; clicks: number; unique_visitors: number }[]>`
-                SELECT date_trunc(${interval}, "clickedAt") AS bucket,
+                SELECT ${bucket} AS bucket,
                        COUNT(*)::int AS clicks,
                        COUNT(DISTINCT "ipHash")::int AS unique_visitors
                 FROM "ClickEvent"
