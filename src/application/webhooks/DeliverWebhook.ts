@@ -4,6 +4,7 @@ import { BusinessRuleError, NotFoundError } from "../../domain/errors";
 import type { ILinkRepository, IWebhookRepository } from "../../domain/repositories";
 import type { IJobQueue, IWebhookTransport, IWebhookUrlPolicy } from "../../domain/services";
 import { resolveLink } from "../links/resolveLink";
+import type { WebhookHealth } from "./WebhookHealth";
 
 export type DeliveryOutcome = "delivered" | "retry" | "failed" | "skipped";
 
@@ -13,6 +14,7 @@ export class DeliverWebhookUseCase {
         private readonly links: ILinkRepository,
         private readonly policy: IWebhookUrlPolicy,
         private readonly transport: IWebhookTransport,
+        private readonly health: WebhookHealth | null = null,
     ) {}
 
     async execute(input: { deliveryId: string; finalAttempt: boolean }): Promise<DeliveryOutcome> {
@@ -37,8 +39,10 @@ export class DeliverWebhookUseCase {
         try {
             await this.policy.assertAllowed(link.webhookUrl);
         } catch (err) {
-            if (err instanceof BusinessRuleError) return fail(err.message);
-            throw err;
+            if (!(err instanceof BusinessRuleError)) throw err;
+            const outcome = await fail(err.message);
+            await this.health?.failed(link, null, err.message);
+            return outcome;
         }
 
         let statusCode: number | null = null;
@@ -62,10 +66,15 @@ export class DeliverWebhookUseCase {
                 lastError: null,
                 deliveredAt: new Date(),
             });
+            await this.health?.delivered(link.id);
             return "delivered";
         }
 
-        if (input.finalAttempt) return fail(error, statusCode);
+        if (input.finalAttempt) {
+            const outcome = await fail(error, statusCode);
+            await this.health?.failed(link, statusCode, error);
+            return outcome;
+        }
 
         await this.webhooks.recordAttempt(delivery.id, {
             status: DeliveryStatus.PENDING,

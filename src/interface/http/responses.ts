@@ -794,3 +794,18 @@ export const ReportScheduleResponse = z.object({
     createdAt: DateTime,
 });
 export const ReportScheduleListResponse = z.object({ items: z.array(ReportScheduleResponse), emailConfigured: z.boolean() });
+
+export const WebhookAlertSettingsResponse = z.object({ enabled: z.boolean(), threshold: z.number(), emailAdmins: z.boolean() });
+export const WebhookOutageListResponse = z.object({
+    items: z.array(
+        z.object({
+            id: z.string(),
+            linkId: z.string(),
+            code: z.string(),
+            startedAt: DateTime,
+            failedCount: z.number(),
+            lastStatusCode: z.number().nullable(),
+            lastError: z.string().nullable(),
+        }),
+    ),
+});

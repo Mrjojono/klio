@@ -1,4 +1,5 @@
 import type { ReportSchedule } from "./reports";
+import type { WebhookAlertSettings, WebhookOutage } from "./webhookAlerts";
 import type { CustomDomain } from "./entities/Domain";
 import type { SecurityPolicy } from "./security/policy";
 import type { ClickAlertSettings, ClickSpike, ClickSpikeView, SpikeCandidate } from "./clickSpikes";
@@ -358,6 +359,23 @@ export interface IMarketingCampaignRepository {
     removeLinks(campaignId: string, linkIds: string[]): Promise<void>;
     /** Campagnes d'un lien (fiche du lien). */
     forLink(linkId: string): Promise<MarketingCampaign[]>;
+}
+
+// --- Alertes de webhooks en panne (ADR-019) ------------------------------------------
+
+export type NewWebhookOutage = Omit<WebhookOutage, "id">;
+export type OpenWebhookOutage = WebhookOutage & { code: string };
+
+export interface IWebhookAlertRepository {
+    settings(workspaceId: string): Promise<WebhookAlertSettings>;
+    saveSettings(workspaceId: string, input: WebhookAlertSettings): Promise<WebhookAlertSettings>;
+    failuresSinceLastDelivery(linkId: string): Promise<number>;
+    /** Null si une panne est déjà ouverte pour ce lien. */
+    open(input: NewWebhookOutage): Promise<WebhookOutage | null>;
+    /** Met à jour la panne ouverte ; faux s'il n'y en a pas. */
+    extend(linkId: string, state: Pick<WebhookOutage, "failedCount" | "lastStatusCode" | "lastError">): Promise<boolean>;
+    close(linkId: string, at: Date): Promise<void>;
+    listOpen(workspaceId: string, limit: number): Promise<OpenWebhookOutage[]>;
 }
 
 // --- Rapports planifiés (ADR-018) ----------------------------------------------------
