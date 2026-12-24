@@ -7,6 +7,7 @@ import { DEVICE_TYPES } from "../../domain/routing";
 import { AUDIT_KINDS } from "../../domain/entities/Audit";
 import { DIMENSIONS, INTERVALS } from "../../domain/analytics";
 import { isTimeZone } from "../../shared/timeZone";
+import { REPORT_FREQUENCIES } from "../../domain/reports";
 
 export const HttpUrl = z.url({ protocol: /^https?$/ }).max(2048);
 const IsoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
@@ -331,6 +332,15 @@ export const ClickAlertSettingsBody = z.object({
     /** …et d'au moins ce nombre de clics en dix minutes. */
     minClicks: z.number().int().min(10).max(1_000_000),
     emailAdmins: z.boolean(),
+});
+
+export const ReportScheduleBody = z.object({
+    campaignId: z.uuid().nullish(),
+    folderId: z.uuid().nullish(),
+    frequency: z.enum(REPORT_FREQUENCIES),
+    timeZone: z.string().max(64).refine(isTimeZone, "Unknown time zone"),
+    sendHour: z.number().int().min(0).max(23).default(7),
+    recipientUserIds: z.array(z.uuid()).min(1).max(20).describe("Members of the workspace"),
 });
 
 export const CampaignListQuery = PageQuery.extend({ q: z.string().max(100).optional() });

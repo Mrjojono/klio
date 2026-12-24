@@ -3,6 +3,7 @@
  * à la sérialisation tout champ non déclaré (aucune fuite accidentelle).
  */
 import { z } from "zod";
+import { REPORT_FREQUENCIES } from "../../domain/reports";
 import { WORKSPACE_ROLES } from "../../domain/entities/Account";
 import { SECURITY_MODES } from "../../domain/security/policy";
 import { DIMENSIONS, INTERVALS } from "../../domain/analytics";
@@ -777,3 +778,19 @@ export const DomainResponse = z.object({
     }),
 });
 export const DomainListResponse = z.object({ items: z.array(DomainResponse) });
+
+export const ReportScheduleResponse = z.object({
+    id: z.string(),
+    campaignId: z.string().nullable(),
+    folderId: z.string().nullable(),
+    scopeName: z.string().nullable(),
+    frequency: z.enum(REPORT_FREQUENCIES),
+    timeZone: z.string(),
+    sendHour: z.number(),
+    recipients: z.array(z.object({ userId: z.string(), name: z.string(), email: z.string() })),
+    nextRunAt: DateTime,
+    lastSentAt: DateTime.nullable(),
+    lastError: z.string().nullable(),
+    createdAt: DateTime,
+});
+export const ReportScheduleListResponse = z.object({ items: z.array(ReportScheduleResponse), emailConfigured: z.boolean() });

@@ -44,6 +44,7 @@ model Workspace {
   folders            LinkFolder[]
   marketingCampaigns MarketingCampaign[]
   domains            Domain[]
+  reportSchedules    ReportSchedule[]
 }
 
 /// Domaine personnalisé d'un workspace (ADR-008). Sert les liens une fois vérifié par DNS.
@@ -239,6 +240,7 @@ model LinkFolder {
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   links     Link[]
+  reportSchedules ReportSchedule[]
 
   @@unique([workspaceId, name])
 }
@@ -257,6 +259,7 @@ model MarketingCampaign {
 
   workspace Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   links     MarketingCampaignLink[]
+  reportSchedules ReportSchedule[]
 
   @@unique([workspaceId, name])
   @@index([workspaceId, createdAt])
@@ -321,6 +324,29 @@ model ClickAlertSettings {
   updatedAt   DateTime @default(now()) @updatedAt
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+}
+
+/// Rapport envoyé par e-mail à des membres, chaque semaine ou chaque mois (ADR-018).
+model ReportSchedule {
+  id               String    @id @default(uuid())
+  workspaceId      String
+  campaignId       String?
+  folderId         String?
+  frequency        String
+  timeZone         String
+  sendHour         Int       @default(7)
+  recipientUserIds String[]
+  nextRunAt        DateTime
+  lastSentAt       DateTime?
+  lastError        String?
+  createdAt        DateTime  @default(now())
+
+  workspace Workspace          @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  campaign  MarketingCampaign? @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  folder    LinkFolder?        @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId])
+  @@index([nextRunAt])
 }
 
 /// Activité inhabituelle d'un lien : un signal à examiner, sans effet sur le lien.

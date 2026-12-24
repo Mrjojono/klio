@@ -14,6 +14,7 @@ export const AUDIT_KINDS = [
     "policy.changed",
     "detection.changed",
     "alerts.changed",
+    "report.changed",
 ] as const;
 export type AuditKind = (typeof AUDIT_KINDS)[number];
 

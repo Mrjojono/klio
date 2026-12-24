@@ -38,6 +38,7 @@ const workers = [
         (job: Job) => {
             if (job.name === "analytics.rollup") return c.useCases.rollupClicks.execute();
             if (job.name === "analytics.spikes") return c.useCases.detectClickSpikes.execute();
+            if (job.name === "reports.send") return c.useCases.sendDueReports.execute();
             return c.useCases.runMaintenance.execute();
         },
         { connection },
@@ -104,6 +105,8 @@ await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler(
     { every: env.ANALYTICS_ROLLUP_MINUTES * 60_000 },
     { name: "analytics.rollup", data: {} },
 );
+// Rapports par e-mail arrivés à échéance.
+await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler("reports", { every: 5 * 60_000 }, { name: "reports.send", data: {} });
 // Pics de clics : fenêtre glissante de dix minutes, relue toutes les deux minutes.
 await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler(
     "click-spikes",

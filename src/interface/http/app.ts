@@ -21,6 +21,7 @@ import { campaignRoutes } from "./routes/campaigns.routes";
 import { linkRoutes } from "./routes/links.routes";
 import { clickSpikeRoutes } from "./routes/clickSpikes.routes";
 import { linkGroupRoutes } from "./routes/linkGroups.routes";
+import { reportRoutes } from "./routes/reports.routes";
 import { publicRoutes } from "./routes/public.routes";
 import { securityRoutes } from "./routes/security.routes";
 import { trackingRoutes } from "./routes/tracking.routes";
@@ -147,6 +148,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
             await api.register(linkRoutes(c));
             await api.register(linkGroupRoutes(c));
             await api.register(clickSpikeRoutes(c));
+            await api.register(reportRoutes(c));
             await api.register(trackingRoutes(c));
             await api.register(webhookRoutes(c));
             await api.register(anchorRoutes(c));
