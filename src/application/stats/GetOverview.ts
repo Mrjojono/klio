@@ -13,6 +13,8 @@ export type GetOverviewInput = {
     interval?: Interval;
     includeBots?: boolean;
     limit?: number;
+    /** Fuseau des jours, semaines et mois. */
+    tz?: string;
 };
 
 const DAY = 86_400_000;
@@ -23,7 +25,7 @@ export class GetOverviewUseCase {
 
     async execute(input: GetOverviewInput, now = new Date()) {
         const { from, to, interval } = resolveRange(input.from ?? new Date(now.getTime() - 7 * DAY), input.to ?? now, input.interval);
-        const range = { from, to, includeBots: input.includeBots ?? false };
+        const range = { from, to, includeBots: input.includeBots ?? false, timeZone: input.tz };
         // Période précédente de même durée : sert aux variations (« +12 % »).
         const previous = { ...range, from: new Date(from.getTime() - (to.getTime() - from.getTime())), to: from };
         const limit = input.limit ?? 10;
@@ -39,14 +41,16 @@ export class GetOverviewUseCase {
             this.analytics.breakdowns(scope, range, DIMENSIONS, limit),
         ]);
 
+        const timeZone = this.analytics.seriesZone(scope, range, interval);
+
         return {
-            range: { ...range, interval },
+            range: { ...range, interval, timeZone },
             summary,
             previous: { clicks: previousSummary.clicks, uniqueVisitors: previousSummary.uniqueVisitors },
             source: summary.uniqueVisitorsEstimated ? ("daily" as const) : ("events" as const),
-            timeseries: fillGaps(series, from, to, interval),
+            timeseries: fillGaps(series, from, to, interval, timeZone),
             /** Même durée, juste avant : se superpose à `timeseries` par position. */
-            previousTimeseries: fillGaps(previousSeries, previous.from, previous.to, interval),
+            previousTimeseries: fillGaps(previousSeries, previous.from, previous.to, interval, timeZone),
             links: {
                 total: Object.values(links).reduce((n, c) => n + c, 0),
                 active: links.ACTIVE ?? 0,

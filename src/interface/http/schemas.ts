@@ -6,6 +6,7 @@ import { DeliveryStatus } from "../../domain/entities/WebhookDelivery";
 import { DEVICE_TYPES } from "../../domain/routing";
 import { AUDIT_KINDS } from "../../domain/entities/Audit";
 import { DIMENSIONS, INTERVALS } from "../../domain/analytics";
+import { isTimeZone } from "../../shared/timeZone";
 
 export const HttpUrl = z.url({ protocol: /^https?$/ }).max(2048);
 const IsoDate = z.iso.datetime({ offset: true }).transform((s) => new Date(s));
@@ -112,7 +113,15 @@ export const ListLinksQuery = z.object({
     campaignId: z.uuid().optional().describe("Marketing campaign id"),
 });
 
+const TimeZone = z
+    .string()
+    .max(64)
+    .refine(isTimeZone, "Unknown time zone")
+    .describe("IANA time zone for days, weeks and months, e.g. Europe/Paris (default: UTC)")
+    .optional();
+
 export const StatsQuery = z.object({
+    tz: TimeZone,
     from: IsoDate.optional(),
     to: IsoDate.optional(),
     interval: z.enum(INTERVALS).optional(),
@@ -327,6 +336,7 @@ export const ClickAlertSettingsBody = z.object({
 export const CampaignListQuery = PageQuery.extend({ q: z.string().max(100).optional() });
 
 export const CampaignStatsQuery = z.object({
+    tz: TimeZone,
     from: IsoDate.optional(),
     to: IsoDate.optional(),
     interval: z.enum(INTERVALS).optional(),

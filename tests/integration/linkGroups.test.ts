@@ -241,6 +241,28 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect(await c.repos.analytics.breakdown(scope, range, "utmSource", 10)).toEqual([{ value: "unknown", clicks: 200 }]);
     });
 
+    it("jours dans le fuseau demandé ; en UTC quand les agrégats sont lus", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/tz", alias: `tz-${run}` })).json();
+        // 23 h 30 UTC : déjà le lendemain à Tokyo (+9).
+        const at = new Date(Date.now() - 3 * DAY);
+        at.setUTCHours(23, 30, 0, 0);
+        await c.prisma.clickEvent.create({ data: { linkId: link.id, userAgent: "t", clickedAt: at } });
+        const day = async (query: string) => {
+            const res = await get(`/api/links/${link.id}/stats?interval=day&${query}`);
+            const body = res.json();
+            return { zone: body.range.timeZone, days: body.timeseries.filter((p: { clicks: number }) => p.clicks).map((p: { bucket: string }) => p.bucket) };
+        };
+        const from = new Date(at.getTime() - 5 * DAY).toISOString();
+        const utc = new Date(at);
+        utc.setUTCHours(0, 0, 0, 0);
+        expect(await day(`from=${from}`)).toEqual({ zone: "UTC", days: [utc.toISOString()] });
+        // Minuit à Tokyo = 15 h UTC la veille.
+        expect(await day(`from=${from}&tz=Asia/Tokyo`)).toEqual({ zone: "Asia/Tokyo", days: [new Date(utc.getTime() + 15 * 3_600_000).toISOString()] });
+        const long = new Date(at.getTime() - 60 * DAY).toISOString();
+        expect((await day(`from=${long}&tz=Asia/Tokyo`)).zone).toBe("UTC");
+        expect((await get(`/api/links/${link.id}/stats?tz=%2B05:00`)).statusCode).toBe(400);
+    });
+
     it("carte : lieux, pays seul, clics non situés, agrégats sur une longue période", async () => {
         const link = (await post("/api/links", { targetUrl: "https://example.com/m", alias: `map-${run}` })).json();
         const at = new Date(Date.now() - 2 * DAY);

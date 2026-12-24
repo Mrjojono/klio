@@ -83,6 +83,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     interval: req.query.interval,
                     includeBots: req.query.includeBots,
                     limit: req.query.limit,
+                    tz: req.query.tz,
                 }),
         );
 
@@ -211,6 +212,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     interval: req.query.interval,
                     includeBots: req.query.includeBots,
                     breakdownLimit: req.query.limit,
+                    tz: req.query.tz,
                 }),
         );
 

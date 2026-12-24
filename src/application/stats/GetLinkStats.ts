@@ -8,6 +8,7 @@ import {
 } from "../../domain/analytics";
 import { BusinessRuleError } from "../../domain/errors";
 import type { ILinkRepository, IWebhookRepository } from "../../domain/repositories";
+import { localDay, startOfDay } from "../../shared/timeZone";
 import { resolveLink } from "../links/resolveLink";
 
 export type GetLinkStatsInput = {
@@ -18,6 +19,7 @@ export type GetLinkStatsInput = {
     interval?: Interval;
     includeBots?: boolean;
     breakdownLimit?: number;
+    tz?: string;
 };
 
 const HOUR = 3_600_000;
@@ -44,14 +46,30 @@ function next(date: Date, interval: Interval): Date {
     return d;
 }
 
-/** Complète les intervalles sans clic avec des zéros. */
-export function fillGaps(rows: TimeBucket[], from: Date, to: Date, interval: Interval): TimeBucket[] {
+/** Complète les intervalles sans clic avec des zéros ; `to` est exclu. */
+export function fillGaps(rows: TimeBucket[], from: Date, to: Date, interval: Interval, timeZone = "UTC"): TimeBucket[] {
+    if (timeZone !== "UTC" && interval !== "hour") return fillLocal(rows, from, to, interval, timeZone);
     const byTime = new Map(rows.map((r) => [r.bucket.getTime(), r]));
     const out: TimeBucket[] = [];
-    for (let t = truncate(from, interval); t.getTime() <= to.getTime(); t = next(t, interval)) {
+    for (let t = truncate(from, interval); t.getTime() < to.getTime(); t = next(t, interval)) {
         out.push(byTime.get(t.getTime()) ?? { bucket: new Date(t), clicks: 0, uniqueVisitors: 0 });
     }
     return out;
+}
+
+/** Même chose sur les jours d'un fuseau : on avance de date en date, pas d'instant en instant. */
+function fillLocal(rows: TimeBucket[], from: Date, to: Date, interval: Interval, timeZone: string): TimeBucket[] {
+    const byDay = new Map(rows.map((r) => [localDay(r.bucket, timeZone), r]));
+    const out: TimeBucket[] = [];
+    // Les dates sont manipulées comme des jours UTC : seul `startOfDay` les replace dans le fuseau.
+    let day = truncate(new Date(`${localDay(from, timeZone)}T00:00:00Z`), interval);
+    for (;;) {
+        const key = day.toISOString().slice(0, 10);
+        const start = startOfDay(key, timeZone);
+        if (start.getTime() >= to.getTime()) return out;
+        out.push(byDay.get(key) ?? { bucket: start, clicks: 0, uniqueVisitors: 0 });
+        day = next(day, interval);
+    }
 }
 
 /**
@@ -82,7 +100,7 @@ export class GetLinkStatsUseCase {
         const link = await resolveLink(this.links, input.ref, { workspaceId: input.workspaceId });
 
         const { from, to, interval } = resolveRange(input.from ?? link.createdAt, input.to ?? now, input.interval);
-        const range = { from, to, includeBots: input.includeBots ?? false };
+        const range = { from, to, includeBots: input.includeBots ?? false, timeZone: input.tz };
         const limit = input.breakdownLimit ?? 10;
         const scope = { workspaceId: link.workspaceId, linkId: link.id };
 
@@ -97,6 +115,8 @@ export class GetLinkStatsUseCase {
         const leads = conversions.filter((c) => c.type === "LEAD").reduce((n, c) => n + c.count, 0);
         const sales = conversions.filter((c) => c.type === "SALE").reduce((n, c) => n + c.count, 0);
 
+        const timeZone = this.analytics.seriesZone(scope, range, interval);
+
         return {
             link: {
                 id: link.id,
@@ -107,9 +127,9 @@ export class GetLinkStatsUseCase {
                 clicksRemaining: link.clicksRemaining,
                 createdAt: link.createdAt,
             },
-            range: { ...range, interval },
+            range: { ...range, interval, timeZone },
             summary,
-            timeseries: fillGaps(series, from, to, interval),
+            timeseries: fillGaps(series, from, to, interval, timeZone),
             breakdowns,
             conversions: {
                 totals: conversions,

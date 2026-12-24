@@ -12,7 +12,7 @@ import type {
 import { fillGaps, resolveRange } from "../stats/GetLinkStats";
 import { resolveLink } from "./resolveLink";
 
-export type StatsPeriod = { from?: Date; to?: Date; interval?: Interval; includeBots?: boolean };
+export type StatsPeriod = { from?: Date; to?: Date; interval?: Interval; includeBots?: boolean; tz?: string };
 
 /** Nombre de liens ajoutés ou retirés d'une campagne en une requête. */
 const MAX_LINKS_PER_CHANGE = 500;
@@ -116,11 +116,12 @@ export class LinkGroups {
             this.analytics.conversions(s, range),
             this.analytics.topLinks(s, range, 50),
         ]);
+        const timeZone = this.analytics.seriesZone(s, range, interval);
         return {
             campaign,
-            range: { ...range, interval },
+            range: { ...range, interval, timeZone },
             summary,
-            timeseries: fillGaps(series, range.from, range.to, interval),
+            timeseries: fillGaps(series, range.from, range.to, interval, timeZone),
             conversions: conversionTotals(conversions, summary.uniqueVisitors),
             links,
         };
@@ -136,7 +137,9 @@ export class LinkGroups {
         const from = period.from ?? new Date(Math.min(...campaigns.map((c) => (c.startsAt ?? c.createdAt).getTime())));
         const to = period.to ?? new Date(Math.min(now.getTime(), Math.max(...campaigns.map((c) => (c.endsAt ?? now).getTime()))));
         const r = resolveRange(from, to > from ? to : now, period.interval);
-        const range = { from: r.from, to: r.to, includeBots: period.includeBots ?? false };
+        const range = { from: r.from, to: r.to, includeBots: period.includeBots ?? false, timeZone: period.tz };
+        // Même période et mêmes filtres pour toutes : un seul fuseau.
+        const timeZone = this.analytics.seriesZone({ workspaceId: scope.workspaceId }, range, r.interval);
         const items = await Promise.all(
             campaigns.map(async (campaign) => {
                 const s = { workspaceId: scope.workspaceId, campaignId: campaign.id };
@@ -148,12 +151,12 @@ export class LinkGroups {
                 return {
                     campaign,
                     summary,
-                    timeseries: fillGaps(series, range.from, range.to, r.interval),
+                    timeseries: fillGaps(series, range.from, range.to, r.interval, timeZone),
                     conversions: conversionTotals(conversions, summary.uniqueVisitors),
                 };
             }),
         );
-        return { range: { ...range, interval: r.interval }, items };
+        return { range: { ...range, interval: r.interval, timeZone }, items };
     }
 
     private period(campaign: MarketingCampaign, period: StatsPeriod, now: Date) {
@@ -161,7 +164,7 @@ export class LinkGroups {
         let to = period.to ?? (campaign.endsAt && campaign.endsAt < now ? campaign.endsAt : now);
         if (to <= from) to = new Date(from.getTime() + 3_600_000);
         const r = resolveRange(from, to, period.interval);
-        return { range: { from: r.from, to: r.to, includeBots: period.includeBots ?? false }, interval: r.interval };
+        return { range: { from: r.from, to: r.to, includeBots: period.includeBots ?? false, timeZone: period.tz }, interval: r.interval };
     }
 }
 
