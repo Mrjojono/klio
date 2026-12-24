@@ -334,6 +334,13 @@ export const ClickAlertSettingsBody = z.object({
     emailAdmins: z.boolean(),
 });
 
+export const WebhookAlertSettingsBody = z.object({
+    enabled: z.boolean(),
+    /** Échecs définitifs d'affilée avant l'alerte. */
+    threshold: z.number().int().min(1).max(50),
+    emailAdmins: z.boolean(),
+});
+
 export const ReportScheduleBody = z.object({
     campaignId: z.uuid().nullish(),
     folderId: z.uuid().nullish(),

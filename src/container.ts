@@ -87,6 +87,8 @@ import { BullMQJobQueue } from "./infrastructure/queue/BullMQJobQueue";
 import { RedisEventBus } from "./infrastructure/realtime/RedisEventBus";
 import { PrismaClickSpikeRepository } from "./infrastructure/persistence/PrismaClickSpikeRepository";
 import { NodemailerMailer } from "./infrastructure/mail/NodemailerMailer";
+import { WebhookHealth } from "./application/webhooks/WebhookHealth";
+import { PrismaWebhookAlertRepository } from "./infrastructure/persistence/PrismaWebhookAlertRepository";
 import { ReportSchedules } from "./application/reports/ReportSchedules";
 import { SendDueReportsUseCase } from "./application/reports/SendDueReports";
 import { PrismaReportScheduleRepository } from "./infrastructure/persistence/PrismaReportScheduleRepository";
@@ -212,6 +214,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         clicks: new PrismaClickRepository(prisma),
         anchors: new PrismaAnchorRepository(prisma),
         webhooks: new PrismaWebhookRepository(prisma),
+        webhookAlerts: new PrismaWebhookAlertRepository(prisma),
         conversions: new PrismaConversionRepository(prisma),
         analytics: new PrismaClickAnalytics(prisma, env.ANALYTICS_ROLLUP_AFTER_DAYS),
         scans: new PrismaScanRepository(prisma),
@@ -291,6 +294,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     ]);
 
     const emitter = new WebhookEmitter(repos.webhooks, jobs);
+    const webhookHealth = new WebhookHealth(repos.webhookAlerts, repos.accounts, alerts, mailer, audit, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger);
     const lifecycle = new LinkLifecycle(repos.links, emitter, alerts, audit);
     const destinations = new DestinationGuard(scanner, env.PUBLIC_BASE_URL, logger, async (id) => {
         // À la création, le mode n'entre pas en jeu (PROTECT) : seuls les listes et les règles du workspace.
@@ -341,7 +345,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
             logger,
         ),
         trackConversion: new TrackConversionUseCase(repos.clicks, repos.links, repos.conversions, emitter),
-        deliverWebhook: new DeliverWebhookUseCase(repos.webhooks, repos.links, webhookPolicy, webhookTransport),
+        deliverWebhook: new DeliverWebhookUseCase(repos.webhooks, repos.links, webhookPolicy, webhookTransport, webhookHealth),
         redeliverWebhook: new RedeliverWebhookUseCase(repos.webhooks, repos.links, jobs),
         runMaintenance: new RunMaintenanceUseCase(
             repos.links,
@@ -444,6 +448,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         policies,
         detection,
         clickSpikes: new ClickSpikeAdmin(repos.clickSpikes, audit),
+        webhookHealth,
         reportSchedules: new ReportSchedules(repos.reportSchedules, repos.marketingCampaigns, repos.folders, repos.accounts, audit, mailer != null && Boolean(env.MAIL_FROM)),
         linkGroups: new LinkGroups(repos.folders, repos.marketingCampaigns, repos.links, repos.analytics),
         metrics,

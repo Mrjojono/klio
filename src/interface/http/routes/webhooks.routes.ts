@@ -7,12 +7,14 @@ import { presentDelivery, presentLink } from "../presenters";
 import {
     DeliveryPageResponse,
     DeliveryResponse,
+    WebhookAlertSettingsResponse,
+    WebhookOutageListResponse,
     LinkResponse,
     QueuedResponse,
     WebhookReliabilityResponse,
     WorkspaceDeliveryPageResponse,
 } from "../responses";
-import { DeliveriesQuery, LinkParams, WebhookBody } from "../schemas";
+import { DeliveriesQuery, LinkParams, WebhookAlertSettingsBody, WebhookBody } from "../schemas";
 
 export function webhookRoutes(c: Container): FastifyPluginAsyncZod {
     const tags = ["webhooks"];
@@ -105,6 +107,27 @@ export function webhookRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => c.repos.webhooks.reliability(req.principal.workspaceId, new Date(Date.now() - req.query.days * 86_400_000)),
+        );
+
+        app.get(
+            "/webhooks/outages",
+            { schema: { tags, summary: "Webhooks failing repeatedly right now", response: { 200: WebhookOutageListResponse } } },
+            async (req) => ({ items: await c.webhookHealth.list(req.principal) }),
+        );
+
+        app.get(
+            "/workspace/webhook-alerts",
+            { schema: { tags, summary: "When this workspace is alerted about failing webhooks", response: { 200: WebhookAlertSettingsResponse } } },
+            async (req) => c.webhookHealth.settings(req.principal),
+        );
+
+        app.put(
+            "/workspace/webhook-alerts",
+            {
+                schema: { tags, summary: "Set the webhook alerts of this workspace", body: WebhookAlertSettingsBody, response: { 200: WebhookAlertSettingsResponse } },
+                config: { role: "ADMIN" },
+            },
+            async (req) => c.webhookHealth.updateSettings(req.principal, req.body),
         );
 
         app.post(
