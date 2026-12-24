@@ -64,6 +64,11 @@ envVarGroups:
         sync: false
       - key: MAIL_FROM
         sync: false
+      # Traces OpenTelemetry (facultatif) : collecteur OTLP/HTTP et son jeton (« Authorization=... »).
+      - key: OTEL_EXPORTER_OTLP_ENDPOINT
+        sync: false
+      - key: OTEL_EXPORTER_OTLP_HEADERS
+        sync: false
       # Render place un proxy devant le service : faire confiance au dernier saut.
       - key: TRUST_PROXY
         value: "1"
