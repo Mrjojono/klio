@@ -9,8 +9,9 @@ import type { Container } from "../../../container";
 import { presentConversion } from "../presenters";
 import { BreakdownPageResponse, ClickPageResponse, ConversionPageResponse, ConversionsByResponse, LinkStatsResponse, OverviewResponse, PlacesResponse, TopLinkPageResponse } from "../responses";
 import { DIMENSIONS, type AnalyticsFilters } from "../../../domain/analytics";
+import type { Area } from "../../../domain/area";
 import { resolveRange } from "../../../application/stats/GetLinkStats";
-import { BreakdownExportQuery, BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, PlacesQuery, StatsQuery, TopLinksQuery } from "../schemas";
+import { AnalyticsExportQuery, BreakdownExportQuery, BreakdownQuery, ClicksQuery, ConversionBody, ConversionsQuery, EventsQuery, ExportQuery, LinkParams, OverviewQuery, PlacesQuery, StatsQuery, TopLinksQuery } from "../schemas";
 
 const CSV_COLUMNS = [
     "id",
@@ -45,16 +46,20 @@ const CSV_COLUMNS = [
 ] as const;
 
 
+/** Export des clics de plusieurs liens : rien qui identifie un visiteur (ni IP, ni empreinte, ni user-agent). */
+const CLICK_ROW_COLUMNS = ["clickedAt", "link", "country", "region", "city", "latitude", "longitude", "device", "browser", "os", "language", "asOrg", "network", "refererHost", "utmSource", "utmMedium", "utmCampaign", "isBot"] as const;
+const MAX_EXPORTED_CLICKS = 100_000;
+
 const WEEK_MS = 7 * 86_400_000;
 
 /** Période d'une requête de statistiques (7 derniers jours par défaut), validée. */
-type ScopeQuery = AnalyticsFilters & { folderId?: string; campaignId?: string; linkId?: string };
+type ScopeQuery = AnalyticsFilters & { folderId?: string; campaignId?: string; linkId?: string; area?: Area };
 
 /** Périmètre d'une requête : toujours le workspace de l'appelant, puis dossier, campagne, lien et filtres. */
 function analyticsScope(workspaceId: string, q: ScopeQuery) {
     const filters: AnalyticsFilters = {};
     for (const d of DIMENSIONS) if (q[d] !== undefined) filters[d] = q[d];
-    return { workspaceId, folderId: q.folderId, campaignId: q.campaignId, linkId: q.linkId, filters };
+    return { workspaceId, folderId: q.folderId, campaignId: q.campaignId, linkId: q.linkId, filters, area: q.area };
 }
 
 function statsRange(q: { from?: Date; to?: Date; includeBots: boolean }) {
@@ -168,6 +173,39 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 },
             },
             async (req) => c.repos.analytics.places(analyticsScope(req.principal.workspaceId, req.query), statsRange(req.query), req.query.limit),
+        );
+
+        app.get(
+            "/analytics/places.csv",
+            { schema: { tags: ["stats"], summary: "Places of the clicks as CSV (first 10,000)", querystring: AnalyticsExportQuery } },
+            async (req, reply) => {
+                const { places } = await c.repos.analytics.places(analyticsScope(req.principal.workspaceId, req.query), statsRange(req.query), 10_000);
+                return reply
+                    .type("text/csv; charset=utf-8")
+                    .header("content-disposition", 'attachment; filename="klio-places.csv"')
+                    .send(csvLine(["country", "countryCode", "city", "latitude", "longitude", "clicks"]) + places.map((p) => csvLine([p.country, p.countryCode, p.city, p.latitude, p.longitude, p.clicks])).join(""));
+            },
+        );
+
+        app.get(
+            "/analytics/clicks.csv",
+            { schema: { tags: ["stats"], summary: "Clicks across links as CSV, newest first (up to 100,000), without IP address or visitor identifier", querystring: AnalyticsExportQuery } },
+            async (req, reply) => {
+                const scope = analyticsScope(req.principal.workspaceId, req.query);
+                const range = statsRange(req.query);
+                const page = 1_000;
+                async function* rows() {
+                    yield csvLine([...CLICK_ROW_COLUMNS]);
+                    let after: { id: string; clickedAt: Date } | undefined;
+                    for (let sent = 0; sent < MAX_EXPORTED_CLICKS; sent += page) {
+                        const items = await c.repos.analytics.clickRows(scope, range, page, after);
+                        if (items.length) yield items.map((r) => csvLine(CLICK_ROW_COLUMNS.map((k) => r[k]))).join("");
+                        if (items.length < page) return;
+                        after = items.at(-1);
+                    }
+                }
+                return reply.type("text/csv; charset=utf-8").header("content-disposition", 'attachment; filename="klio-clicks.csv"').send(Readable.from(rows()));
+            },
         );
 
         app.get(

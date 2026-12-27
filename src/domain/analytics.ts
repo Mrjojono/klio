@@ -1,3 +1,4 @@
+import type { Area } from "./area";
 /** `timeZone` : fuseau demandé pour les jours, semaines et mois (défaut : UTC). */
 export type AnalyticsRange = { from: Date; to: Date; includeBots: boolean; timeZone?: string };
 export const INTERVALS = ["hour", "day", "week", "month"] as const;
@@ -67,7 +68,30 @@ export type ConversionTotals = { type: string; count: number; currency: string |
  * Périmètre d'une statistique : toujours un workspace (isolation), restreint au besoin à un
  * lien, un dossier ou une campagne marketing, et filtré par dimension.
  */
-export type AnalyticsScope = { workspaceId: string; linkId?: string; folderId?: string; campaignId?: string; filters?: AnalyticsFilters };
+export type AnalyticsScope = { workspaceId: string; linkId?: string; folderId?: string; campaignId?: string; filters?: AnalyticsFilters; /** Clics situés dans ce polygone ; ceux sans position en sont exclus. */ area?: Area };
+
+/** Un clic à exporter : ni IP, ni empreinte, ni user-agent complet. */
+export type ClickRow = {
+    id: string;
+    clickedAt: Date;
+    link: string;
+    country: string | null;
+    region: string | null;
+    city: string | null;
+    latitude: number | null;
+    longitude: number | null;
+    device: string | null;
+    browser: string | null;
+    os: string | null;
+    language: string | null;
+    asOrg: string | null;
+    network: string | null;
+    refererHost: string | null;
+    utmSource: string | null;
+    utmMedium: string | null;
+    utmCampaign: string | null;
+    isBot: boolean;
+};
 
 export type TopLinkRow = { linkId: string; code: string; targetUrl: string; clicks: number; uniqueVisitors: number };
 
@@ -81,6 +105,8 @@ export interface IClickAnalytics {
     breakdowns<D extends Dimension>(scope: AnalyticsScope, range: AnalyticsRange, dimensions: readonly D[], limit: number): Promise<Record<D, BreakdownRow[]>>;
     /** Lieux des clics, les plus cliqués d'abord. */
     places(scope: AnalyticsScope, range: AnalyticsRange, limit: number): Promise<ClickPlaces>;
+    /** Clics du plus récent au plus ancien ; `after` : dernier clic de la page précédente. */
+    clickRows(scope: AnalyticsScope, range: AnalyticsRange, limit: number, after?: Pick<ClickRow, "id" | "clickedAt">): Promise<ClickRow[]>;
     conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]>;
     /** Valeurs d'une dimension qui ont amené au moins une conversion, par ventes puis prospects. */
     conversionsBy(scope: AnalyticsScope, range: AnalyticsRange, dimension: Dimension, limit: number, offset?: number): Promise<ConversionRow[]>;

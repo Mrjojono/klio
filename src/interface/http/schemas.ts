@@ -1,3 +1,4 @@
+import { MAX_AREA_POINTS, parseArea } from "../../domain/area";
 import { SECURITY_MODES } from "../../domain/security/policy";
 import { z } from "zod";
 import { ConversionType } from "../../domain/entities/Conversion";
@@ -136,9 +137,22 @@ export const DimensionFilters = z.object(
     Object.fromEntries(DIMENSIONS.map((d) => [d, FilterValue])) as Record<(typeof DIMENSIONS)[number], typeof FilterValue>,
 );
 
+/** Zone dessinée sur la carte. */
+const AreaFilter = z
+    .string()
+    .max(1_500)
+    .transform((text, ctx) => {
+        const area = parseArea(text);
+        if (!area) ctx.addIssue({ code: "custom", message: `Expected 3 to ${MAX_AREA_POINTS} points as "longitude,latitude" separated by ";"` });
+        return area ?? z.NEVER;
+    })
+    .optional()
+    .describe('Map area: a polygon as "longitude,latitude" points separated by ";". Clicks without a position are left out.');
+
 /** Statistiques du workspace, restreintes au besoin à un dossier, une campagne ou un lien, et filtrées. */
 export const OverviewQuery = StatsQuery.extend({
     ...DimensionFilters.shape,
+    area: AreaFilter,
     folderId: z.uuid().optional(),
     campaignId: z.uuid().optional(),
     linkId: z.uuid().optional(),
@@ -153,6 +167,9 @@ export const BreakdownQuery = OverviewQuery.omit({ interval: true, limit: true }
 
 /** Lieux des clics pour la carte. */
 export const PlacesQuery = OverviewQuery.omit({ interval: true, limit: true }).extend({ limit: Limit(1000, 500) });
+
+/** Exports des lieux et des clics, avec les filtres de la page. */
+export const AnalyticsExportQuery = OverviewQuery.omit({ interval: true, limit: true });
 
 /** Même répartition en fichier : les 10 000 premières valeurs. */
 export const BreakdownExportQuery = BreakdownQuery.omit({ limit: true, offset: true });
@@ -229,6 +246,7 @@ export const ReportQuery = z.object({ limit: Limit(5_000, 1_000), cursor: z.stri
 export const EventsQuery = z.object({
     link: z.string().optional().describe("id or code: filter on one link"),
     ...DimensionFilters.shape,
+    area: AreaFilter,
     linkId: z.uuid().optional(),
     folderId: z.uuid().optional(),
     campaignId: z.uuid().optional(),
