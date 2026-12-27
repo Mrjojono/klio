@@ -30,6 +30,8 @@ export type LinkProps = {
     domainHost: string | null;
     /** Dossier de classement ; null : non classé. */
     folderId: string | null;
+    /** Lieu où le QR code est posé ; null : aucun. */
+    qrPlaceId: string | null;
     expiresAt: Date | null;
     maxClicks: number | null;
     clickCount: number;
@@ -65,6 +67,7 @@ export class Link {
     readonly securityMode: SecurityMode | null;
     readonly domainHost: string | null;
     readonly folderId: string | null;
+    readonly qrPlaceId: string | null;
     readonly expiresAt: Date | null;
     readonly maxClicks: number | null;
     readonly clickCount: number;
@@ -94,6 +97,7 @@ export class Link {
         this.securityMode = props.securityMode;
         this.domainHost = props.domainHost;
         this.folderId = props.folderId;
+        this.qrPlaceId = props.qrPlaceId;
         this.expiresAt = props.expiresAt;
         this.maxClicks = props.maxClicks;
         this.clickCount = props.clickCount;

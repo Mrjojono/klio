@@ -7,6 +7,7 @@ export type GetOverviewInput = {
     /** Restreint aux liens d'un dossier ou d'une campagne marketing. */
     folderId?: string;
     campaignId?: string;
+    qrPlaceId?: string;
     linkId?: string;
     filters?: AnalyticsFilters;
     area?: Area;
@@ -31,7 +32,7 @@ export class GetOverviewUseCase {
         // Période précédente de même durée : sert aux variations (« +12 % »).
         const previous = { ...range, from: new Date(from.getTime() - (to.getTime() - from.getTime())), to: from };
         const limit = input.limit ?? 10;
-        const scope = { workspaceId: input.workspaceId, folderId: input.folderId, campaignId: input.campaignId, linkId: input.linkId, filters: input.filters, area: input.area };
+        const scope = { workspaceId: input.workspaceId, folderId: input.folderId, campaignId: input.campaignId, qrPlaceId: input.qrPlaceId, linkId: input.linkId, filters: input.filters, area: input.area };
 
         const [summary, previousSummary, series, previousSeries, links, topLinks, breakdowns] = await Promise.all([
             this.analytics.summary(scope, range),

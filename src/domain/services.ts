@@ -1,3 +1,4 @@
+import type { GeoSource } from "./geo";
 import type { WebhookPayload } from "./entities/WebhookDelivery";
 import type { GeoData } from "./repositories";
 import type { DeviceType } from "./routing";
@@ -45,6 +46,8 @@ export interface IGeoLocator {
     lookup(ip: string): Promise<GeoData | null>;
     /** Lookup local et instantané (MaxMind) ; null si le fournisseur ne le permet pas. */
     lookupSync(ip: string): GeoData | null;
+    /** Bases consultées, à créditer dans la console. */
+    readonly sources: GeoSource[];
 }
 
 export type ParsedUserAgent = {

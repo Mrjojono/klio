@@ -20,6 +20,7 @@ import { anchorRoutes } from "./routes/anchors.routes";
 import { campaignRoutes } from "./routes/campaigns.routes";
 import { linkRoutes } from "./routes/links.routes";
 import { clickSpikeRoutes } from "./routes/clickSpikes.routes";
+import { qrPlaceRoutes } from "./routes/qrPlaces.routes";
 import { linkGroupRoutes } from "./routes/linkGroups.routes";
 import { reportRoutes } from "./routes/reports.routes";
 import { publicRoutes } from "./routes/public.routes";
@@ -155,6 +156,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
             await api.register(domainRoutes(c));
             await api.register(linkRoutes(c));
             await api.register(linkGroupRoutes(c));
+            await api.register(qrPlaceRoutes(c));
             await api.register(clickSpikeRoutes(c));
             await api.register(reportRoutes(c));
             await api.register(trackingRoutes(c));

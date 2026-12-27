@@ -43,6 +43,7 @@ model Workspace {
   clickAlerts        ClickAlertSettings?
   clickSpikes        ClickSpike[]
   folders            LinkFolder[]
+  qrPlaces QrPlace[]
   marketingCampaigns MarketingCampaign[]
   domains            Domain[]
   reportSchedules    ReportSchedule[]
@@ -208,6 +209,8 @@ model Link {
   domainHost       String?
   /// Dossier de classement (un seul par lien) ; null : non classé.
   folderId         String?
+  /// Endroit où le QR code du lien est posé ; null : aucun.
+  qrPlaceId        String?
   /// Dernière analyse de la destination (revérification périodique).
   lastScanAt       DateTime?
   riskScore        Int?
@@ -217,6 +220,7 @@ model Link {
   workspace      Workspace               @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   domain         Domain?                 @relation(fields: [domainHost], references: [hostname], onDelete: NoAction)
   folder         LinkFolder?             @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  qrPlace        QrPlace?                @relation(fields: [qrPlaceId], references: [id], onDelete: SetNull)
   campaigns      MarketingCampaignLink[]
   dailyStats     ClickDaily[]
   dimensionStats ClickDailyDimension[]
@@ -234,9 +238,26 @@ model Link {
   @@index([status, lastScanAt])
   @@index([domainHost])
   @@index([workspaceId, folderId])
+  @@index([qrPlaceId])
 }
 
 /// Dossier de liens : classement simple, un lien est dans un dossier au plus.
+/// Lieu où des QR codes sont posés : position réelle, saisie par l'utilisateur.
+model QrPlace {
+  id          String   @id @default(uuid())
+  workspaceId String
+  name        String
+  latitude    Float
+  longitude   Float
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  links     Link[]
+
+  @@unique([workspaceId, name])
+  @@index([workspaceId, createdAt])
+}
+
 model LinkFolder {
   id          String   @id @default(uuid())
   workspaceId String
@@ -449,6 +470,10 @@ model ClickEvent {
   /// Position approximative déduite de l'IP, arrondie à 0,1° (environ 11 km).
   latitude       Float?
   longitude      Float?
+  /// Risque que la ville soit fausse (low | medium | high), voir src/domain/geo.ts.
+  cityRisk       String?
+  /// Position donnée par chaque base IP, pour mesurer leur erreur : { dbip: [lat, lng], … }.
+  geoGuesses     Json?
   /// Fuseau horaire IANA déduit de l'IP (heure locale du clic).
   timezone       String?
   /// Système autonome du réseau d'origine (FAI, entreprise, hébergeur).

@@ -240,6 +240,8 @@ export class ResolveRedirectUseCase {
             region: geo?.region ?? null,
             latitude: geo?.latitude ?? null,
             longitude: geo?.longitude ?? null,
+            cityRisk: geo?.cityRisk ?? null,
+            geoGuesses: geo?.geoGuesses ?? null,
             timezone: geo?.timezone ?? null,
             asn: geo?.asn ?? null,
             asOrg: geo?.asOrg ?? null,

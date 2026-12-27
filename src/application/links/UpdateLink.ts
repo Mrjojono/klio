@@ -3,11 +3,12 @@ import type { SecurityMode } from "../../domain/security/policy";
 import { usableDomain, type DomainChecker } from "./domains";
 import { Link, LinkStatus, type LinkPatch } from "../../domain/entities/Link";
 import { BusinessRuleError } from "../../domain/errors";
-import type { ILinkFolderRepository, ILinkRepository } from "../../domain/repositories";
+import type { ILinkFolderRepository, ILinkRepository, IQrPlaceRepository } from "../../domain/repositories";
 import { actorOf, linkChanges, usableFolder } from "./linkHistory";
 import { routingUrls, type RoutingConfig } from "../../domain/routing";
 import type { IPasswordHasher } from "../../domain/services";
 import type { AuditLog } from "../audit/AuditLog";
+import { usablePlace } from "./QrPlaces";
 import type { DestinationGuard } from "./DestinationGuard";
 import { resolveLink } from "./resolveLink";
 
@@ -27,6 +28,8 @@ export type UpdateLinkInput = {
     domain?: string | null;
     /** Dossier du workspace ; null : non classé. */
     folderId?: string | null;
+    /** Lieu où le QR code est posé ; null : aucun. */
+    qrPlaceId?: string | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     status?: LinkStatus;
@@ -40,6 +43,7 @@ export class UpdateLinkUseCase {
         private readonly audit: AuditLog | null = null,
         private readonly domains: DomainChecker | null = null,
         private readonly folders: ILinkFolderRepository | null = null,
+        private readonly places: IQrPlaceRepository | null = null,
     ) {}
 
     async execute(ref: string, input: UpdateLinkInput, scope?: Scope, now = new Date()): Promise<Link> {
@@ -71,6 +75,9 @@ export class UpdateLinkUseCase {
         }
         if (input.folderId !== undefined) {
             patch.folderId = await usableFolder(this.folders, input.folderId, { workspaceId: existing.workspaceId });
+        }
+        if (input.qrPlaceId !== undefined) {
+            patch.qrPlaceId = await usablePlace(this.places, input.qrPlaceId, { workspaceId: existing.workspaceId });
         }
         if (input.password !== undefined) {
             patch.passwordHash = input.password === null ? null : await this.passwords.hash(input.password);

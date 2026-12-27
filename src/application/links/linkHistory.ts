@@ -22,6 +22,7 @@ const TRACKED = [
     "securityMode",
     "domainHost",
     "folderId",
+    "qrPlaceId",
     "expiresAt",
     "maxClicks",
     "status",

@@ -25,3 +25,12 @@ export function inArea([x, y]: LngLat, area: Area): boolean {
     }
     return inside;
 }
+
+const EARTH_KM = 6371;
+const rad = (deg: number) => (deg * Math.PI) / 180;
+
+/** Distance au sol. */
+export function distanceKm([aLng, aLat]: LngLat, [bLng, bLat]: LngLat): number {
+    const h = Math.sin(rad(bLat - aLat) / 2) ** 2 + Math.cos(rad(aLat)) * Math.cos(rad(bLat)) * Math.sin(rad(bLng - aLng) / 2) ** 2;
+    return 2 * EARTH_KM * Math.asin(Math.min(1, Math.sqrt(h)));
+}

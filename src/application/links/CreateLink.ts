@@ -3,13 +3,14 @@ import type { Scope } from "../../domain/entities/Account";
 import type { SecurityMode } from "../../domain/security/policy";
 import { Link, LinkStatus } from "../../domain/entities/Link";
 import { BusinessRuleError, ConflictError } from "../../domain/errors";
-import type { ILinkFolderRepository, ILinkRepository } from "../../domain/repositories";
+import type { ILinkFolderRepository, ILinkRepository, IQrPlaceRepository } from "../../domain/repositories";
 import type { AuditLog } from "../audit/AuditLog";
 import { actorOf, usableFolder } from "./linkHistory";
 import { routingUrls, type RoutingConfig } from "../../domain/routing";
 import type { IPasswordHasher, IWebhookUrlPolicy } from "../../domain/services";
 import { ALIAS_PATTERN, isReservedCode, randomCode } from "../../shared/code";
 import { withUtm, type Utm } from "../../shared/url";
+import { usablePlace } from "./QrPlaces";
 import type { DestinationGuard } from "./DestinationGuard";
 import { usableDomain, type DomainChecker } from "./domains";
 
@@ -30,6 +31,8 @@ export type CreateLinkInput = {
     domain?: string | null;
     /** Dossier du workspace ; null : non classé. */
     folderId?: string | null;
+    /** Lieu où le QR code est posé. */
+    qrPlaceId?: string | null;
     expiresAt?: Date | null;
     maxClicks?: number | null;
     webhookUrl?: string | null;
@@ -58,6 +61,7 @@ export class CreateLinkUseCase {
         private readonly domains: DomainChecker | null = null,
         private readonly folders: ILinkFolderRepository | null = null,
         private readonly audit: AuditLog | null = null,
+        private readonly places: IQrPlaceRepository | null = null,
     ) {}
 
     async execute(input: CreateLinkInput, scope: Scope, now = new Date()): Promise<CreateLinkResult> {
@@ -102,6 +106,7 @@ export class CreateLinkUseCase {
             securityMode: input.securityMode ?? null,
             domainHost: await usableDomain(this.domains, input.domain, scope),
             folderId: await usableFolder(this.folders, input.folderId, scope),
+            qrPlaceId: await usablePlace(this.places, input.qrPlaceId, scope),
             expiresAt: input.expiresAt ?? null,
             maxClicks: input.maxClicks ?? null,
             clickCount: 0,
@@ -147,7 +152,7 @@ export class CreateLinkUseCase {
         return this.audit?.record(
             "link.created",
             { type: "link", id: link.id, workspaceId: link.workspaceId },
-            { code: link.code, targetUrl: link.targetUrl, folderId: link.folderId, ...actorOf(scope) },
+            { code: link.code, targetUrl: link.targetUrl, folderId: link.folderId, qrPlaceId: link.qrPlaceId, ...actorOf(scope) },
             now,
         );
     }

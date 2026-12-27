@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "@prisma/client";
 import type { ClickEvent, NewClickEvent } from "../../domain/entities/ClickEvent";
 import type {
     ClickListQuery,
@@ -11,11 +11,14 @@ import type {
 } from "../../domain/repositories";
 import { paginate, toClick } from "./mappers";
 
+/** Une colonne JSON se vide avec DbNull, pas avec null. */
+const clickData = <T extends { geoGuesses?: GeoData["geoGuesses"] }>(data: T) => ({ ...data, geoGuesses: data.geoGuesses ?? Prisma.DbNull });
+
 export class PrismaClickRepository implements IClickRepository {
     constructor(private readonly prisma: PrismaClient) {}
 
     async create(click: NewClickEvent): Promise<ClickEvent> {
-        return toClick(await this.prisma.clickEvent.create({ data: click }));
+        return toClick(await this.prisma.clickEvent.create({ data: clickData(click) }));
     }
 
     async recordCounted(click: NewClickEvent, now: Date): Promise<CountedClickResult> {
@@ -33,7 +36,7 @@ export class PrismaClickRepository implements IClickRepository {
             const row = rows[0];
             if (!row) return { accepted: false } as const;
 
-            await tx.clickEvent.create({ data: click });
+            await tx.clickEvent.create({ data: clickData(click) });
             return { accepted: true, clickCount: row.clickCount, maxClicks: row.maxClicks } as const;
         });
     }
@@ -46,7 +49,7 @@ export class PrismaClickRepository implements IClickRepository {
     async markEnriched(id: string, geo: GeoData | null, at: Date, isBot?: boolean): Promise<boolean> {
         const { count } = await this.prisma.clickEvent.updateMany({
             where: { id, enrichedAt: null },
-            data: { ...(geo ?? {}), ...(isBot ? { isBot: true } : {}), enrichedAt: at },
+            data: { ...(geo ? clickData(geo) : {}), ...(isBot ? { isBot: true } : {}), enrichedAt: at },
         });
         return count === 1;
     }
