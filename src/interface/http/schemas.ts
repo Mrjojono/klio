@@ -192,12 +192,19 @@ const SubscribedEvents = z.array(z.enum(WEBHOOK_EVENTS).exclude(["webhook.test"]
 export const WebhookEndpointBody = z.object({ url: HttpUrl, events: SubscribedEvents, enabled: z.boolean().default(true) });
 export const WebhookEndpointPatch = z.object({ url: HttpUrl.optional(), events: SubscribedEvents.optional(), enabled: z.boolean().optional() });
 
+/** Codes ISO 4217 connus du moteur JavaScript. */
+const CURRENCIES = new Set(Intl.supportedValuesOf("currency"));
+
 export const ConversionBody = z.object({
     clickId: z.uuid().describe("Value of the klio_id parameter received on the destination page"),
     type: z.enum(ConversionType),
     name: Text(100).optional(),
     amount: z.number().int().min(0).optional().describe("In the smallest unit of the currency: 4990 for 49.90 EUR, 5000 for 5000 XOF (no cents)"),
-    currency: z.string().length(3).optional(),
+    currency: z
+        .string()
+        .length(3)
+        .refine((c) => CURRENCIES.has(c.toUpperCase()), "Unknown ISO 4217 currency code")
+        .optional(),
     externalId: Text(200).optional().describe("Client-side identifier: makes the call idempotent"),
     metadata: z.record(z.string(), z.unknown()).optional(),
 });

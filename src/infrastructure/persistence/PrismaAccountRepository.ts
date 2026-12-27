@@ -49,6 +49,26 @@ export class PrismaAccountRepository implements IAccountRepository {
         }
     }
 
+    async revokeSession(tokenHash: string, expiresAt: Date): Promise<void> {
+        await this.prisma.revokedSession.deleteMany({ where: { expiresAt: { lte: new Date() } } });
+        await this.prisma.revokedSession.upsert({ where: { tokenHash }, create: { tokenHash, expiresAt }, update: {} });
+    }
+
+    async isSessionRevoked(tokenHash: string): Promise<boolean> {
+        return (await this.prisma.revokedSession.count({ where: { tokenHash } })) > 0;
+    }
+
+    async createPasswordReset(userId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+        await this.prisma.passwordReset.deleteMany({ where: { OR: [{ userId }, { expiresAt: { lte: new Date() } }] } });
+        await this.prisma.passwordReset.create({ data: { userId, tokenHash, expiresAt } });
+    }
+
+    async consumePasswordReset(tokenHash: string, at: Date): Promise<string | null> {
+        const { count } = await this.prisma.passwordReset.updateMany({ where: { tokenHash, usedAt: null, expiresAt: { gt: at } }, data: { usedAt: at } });
+        if (!count) return null;
+        return (await this.prisma.passwordReset.findUnique({ where: { tokenHash } }))?.userId ?? null;
+    }
+
     updatePassword(userId: string, passwordHash: string): Promise<User> {
         return this.prisma.user.update({
             where: { id: userId },

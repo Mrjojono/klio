@@ -81,7 +81,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         sent.length = 0;
         txt.clear();
         await c.prisma.$executeRawUnsafe(
-            'TRUNCATE "Conversion", "WebhookDelivery", "ClickEvent", "Anchor", "Link", "UrlScan", "SecurityEvent", "AbuseReport", "PhishingCampaign", "AuditEntry", "Membership", "ApiKey", "Invitation", "User", "SecurityPolicy", "Domain" CASCADE',
+            'TRUNCATE "Conversion", "WebhookDelivery", "ClickEvent", "Anchor", "Link", "UrlScan", "SecurityEvent", "AbuseReport", "PhishingCampaign", "AuditEntry", "Membership", "ApiKey", "Invitation", "RevokedSession", "PasswordReset", "User", "SecurityPolicy", "Domain" CASCADE',
         );
         await c.prisma.workspace.deleteMany({ where: { id: { not: DEFAULT_WORKSPACE_ID } } });
     });
@@ -104,6 +104,46 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         await create({ targetUrl: "https://example.com", alias: "open" });
         expect((await click("open")).statusCode).toBe(302);
         expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+    });
+
+    const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
+        app.inject({ method: "POST", url, headers: { "x-requested-with": "test", ...headers }, payload });
+    const cookieOf = (res: { headers: Record<string, unknown> }) => String(res.headers["set-cookie"]).split(";")[0]!;
+    const setup = (email: string) => post("/api/auth/setup", { email, name: "Owner", password: "mot-de-passe-1", adminKey: ADMIN_KEY });
+
+    it("après la déconnexion, l'ancien cookie ne sert plus", async () => {
+        const cookie = cookieOf(await setup("out@entreprise.fr"));
+        const list = () => app.inject({ method: "GET", url: "/api/links", headers: { cookie } });
+        expect((await list()).statusCode).toBe(200);
+        await post("/api/auth/logout", {}, { cookie });
+        expect((await list()).statusCode).toBe(401);
+    });
+
+    it("mot de passe oublié : un lien à usage unique, sans révéler quels comptes existent", async () => {
+        const cookie = cookieOf(await setup("oubli@entreprise.fr"));
+        sent.length = 0;
+        expect((await post("/api/auth/password/forgot", { email: "inconnu@entreprise.fr" })).statusCode).toBe(202);
+        expect((await post("/api/auth/password/forgot", { email: "oubli@entreprise.fr" })).statusCode).toBe(202);
+        for (let i = 0; i < 50 && !sent.length; i++) await Bun.sleep(20);
+        expect(sent.map((m) => m.to)).toEqual(["oubli@entreprise.fr"]);
+        const token = new URL(/https:\/\/console\.example\.com\/reset\S+/.exec(sent[0]!.text!)![0]).searchParams.get("token")!;
+
+        const reset = () => post("/api/auth/password/reset", { token, password: "nouveau-mot-de-passe" });
+        expect((await reset()).statusCode).toBe(200);
+        expect((await reset()).statusCode).toBe(404);
+        expect((await app.inject({ method: "GET", url: "/api/links", headers: { cookie } })).statusCode).toBe(401);
+        expect((await post("/api/auth/login", { email: "oubli@entreprise.fr", password: "nouveau-mot-de-passe" })).statusCode).toBe(200);
+    });
+
+    it("la limite de connexion ne compte que les échecs", async () => {
+        await setup("limite@entreprise.fr");
+        const limited = await buildApp(c);
+        await c.redis.del(`klio:login-failures:${c.ipPrivacy.hash("198.51.100.7")}`);
+        const login = (password: string) =>
+            limited.inject({ method: "POST", url: "/api/auth/login", remoteAddress: "198.51.100.7", payload: { email: "limite@entreprise.fr", password } });
+        for (let i = 0; i < 12; i++) expect((await login("mot-de-passe-1")).statusCode).toBe(200);
+        for (let i = 0; i < 10; i++) expect((await login("faux-mot-de-passe")).statusCode).toBe(401);
+        expect((await login("mot-de-passe-1")).statusCode).toBe(429);
     });
 
     it("ne dépasse jamais maxClicks, même avec 30 clics simultanés", async () => {

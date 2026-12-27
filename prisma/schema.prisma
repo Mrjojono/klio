@@ -22,7 +22,8 @@ model User {
   createdAt      DateTime  @default(now())
   lastLoginAt    DateTime?
 
-  memberships Membership[]
+  memberships    Membership[]
+  passwordResets PasswordReset[]
 }
 
 model Workspace {
@@ -767,4 +768,26 @@ model AuditEntry {
   @@index([subjectType, subjectId, occurredAt])
   @@index([kind, occurredAt])
   @@index([anchorId, occurredAt])
+}
+
+/// Sessions fermées avant leur expiration (déconnexion). Purgées une fois expirées.
+model RevokedSession {
+  tokenHash String   @id
+  expiresAt DateTime
+
+  @@index([expiresAt])
+}
+
+/// Demandes de réinitialisation de mot de passe : jeton haché, à usage unique.
+model PasswordReset {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  createdAt DateTime  @default(now())
+  expiresAt DateTime
+  usedAt    DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

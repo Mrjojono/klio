@@ -236,6 +236,23 @@ export class InMemoryWebhooks implements IWebhookRepository {
 
 /** Dépôt de comptes en mémoire : assez pour tester l'authentification et les rôles. */
 export class InMemoryAccounts implements IAccountRepository {
+    revoked = new Set<string>();
+    resets = new Map<string, { userId: string; expiresAt: Date; used: boolean }>();
+    async revokeSession(tokenHash: string) {
+        this.revoked.add(tokenHash);
+    }
+    async isSessionRevoked(tokenHash: string) {
+        return this.revoked.has(tokenHash);
+    }
+    async createPasswordReset(userId: string, tokenHash: string, expiresAt: Date) {
+        this.resets.set(tokenHash, { userId, expiresAt, used: false });
+    }
+    async consumePasswordReset(tokenHash: string, at: Date) {
+        const r = this.resets.get(tokenHash);
+        if (!r || r.used || r.expiresAt <= at) return null;
+        r.used = true;
+        return r.userId;
+    }
     users = new Map<string, User>();
     workspaces = new Map<string, Workspace>();
     memberships: Membership[] = [];

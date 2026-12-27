@@ -52,3 +52,10 @@ export class ForbiddenError extends DomainError {
         super("FORBIDDEN", message);
     }
 }
+
+/** Trop d'échecs de connexion depuis la même adresse (429). */
+export class TooManyAttemptsError extends DomainError {
+    constructor() {
+        super("TOO_MANY_ATTEMPTS", "Too many failed attempts: wait a few minutes before trying again");
+    }
+}

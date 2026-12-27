@@ -64,6 +64,16 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
         typeof headers["user-agent"] === "string" ? headers["user-agent"] : "unknown";
 
     return async (app) => {
+        // Pages servies aux visiteurs : ni script, ni ressource externe (hors image d'aperçu), ni cadre.
+        app.addHook("onSend", async (req, reply, payload) => {
+            if (req.routeOptions.url === "/dashboard") return payload;
+            if (!String(reply.getHeader("content-type") ?? "").startsWith("text/html")) return payload;
+            reply
+                .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; frame-ancestors 'none'")
+                .header("x-frame-options", "DENY")
+                .header("referrer-policy", "strict-origin-when-cross-origin");
+            return payload;
+        });
         app.get("/health", { schema: { tags: ["system"] } }, async (_req, reply) => {
             const [db, redis] = await Promise.all([
                 c.prisma.$queryRaw`SELECT 1`.then(() => true, () => false),

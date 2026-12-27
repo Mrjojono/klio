@@ -65,6 +65,11 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
 
     await app.register(formbody);
 
+    app.addHook("onSend", async (_req, reply, payload) => {
+        reply.header("x-content-type-options", "nosniff");
+        return payload;
+    });
+
     // Métriques HTTP : route (modèle, pas l'URL), méthode, statut.
     app.addHook("onResponse", async (req, reply) => {
         const route = req.routeOptions.url ?? "unmatched";
@@ -135,7 +140,7 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
         c.logger.warn("Open mode: no ADMIN_API_KEY and no account, the /api management API needs no authentication");
     }
 
-    await app.register(authRoutes(c), { prefix: "/api" });
+    await app.register(authRoutes(c, { throttle: options.rateLimit !== false }), { prefix: "/api" });
     await app.register(
         async (api) => {
             api.addHook("onRequest", authGuard(c.auth));

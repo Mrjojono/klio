@@ -449,6 +449,12 @@ export interface IAccountRepository {
     updatePassword(userId: string, passwordHash: string): Promise<User>;
     touchLogin(userId: string, at: Date): Promise<void>;
 
+    revokeSession(tokenHash: string, expiresAt: Date): Promise<void>;
+    isSessionRevoked(tokenHash: string): Promise<boolean>;
+    createPasswordReset(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+    /** Marque le jeton utilisé et rend son utilisateur ; null s'il est inconnu, expiré ou déjà utilisé. */
+    consumePasswordReset(tokenHash: string, at: Date): Promise<string | null>;
+
     findWorkspace(idOrSlug: string): Promise<Workspace | null>;
     /** Crée le workspace et son premier owner dans une transaction. Slug unique dérivé du nom. */
     createWorkspace(name: string, ownerUserId: string | null): Promise<Workspace>;

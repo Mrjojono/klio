@@ -13,6 +13,7 @@ import { Accounts } from "./application/accounts/Accounts";
 import { Authenticator } from "./application/accounts/Authenticator";
 import { SessionTokens } from "./application/accounts/tokens";
 import { InvitationMailer } from "./application/accounts/InvitationMailer";
+import { PasswordReset } from "./application/accounts/PasswordReset";
 import { WorkspaceAdmin } from "./application/accounts/WorkspaceAdmin";
 import { AuditLog } from "./application/audit/AuditLog";
 import { RunAnchoringUseCase } from "./application/anchors/RunAnchoring";
@@ -307,6 +308,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     const campaignTracker = new CampaignTracker(repos.campaigns, userAgents, alerts);
 
     const useCases = {
+        passwordReset: new PasswordReset(repos.accounts, passwords, mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger),
         accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
         workspaces: new WorkspaceAdmin(repos.accounts, new InvitationMailer(mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger)),
         createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains, repos.folders, audit),
