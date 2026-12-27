@@ -3,17 +3,10 @@ import { BusinessRuleError, ConflictError, ForbiddenError, NotFoundError, Unauth
 import type { IAccountRepository } from "../../domain/repositories";
 import type { IPasswordHasher } from "../../domain/services";
 import type { Authenticator } from "./Authenticator";
+import type { PasswordPolicy } from "./PasswordPolicy";
 import { safeEqual, tokenHash } from "./tokens";
 
-export const MIN_PASSWORD_LENGTH = 10;
-
 export type NewAccountInput = { email: string; name: string; password: string };
-
-function checkPassword(password: string) {
-    if (password.length < MIN_PASSWORD_LENGTH) {
-        throw new BusinessRuleError("WEAK_PASSWORD", `Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
-    }
-}
 
 /** Création de comptes, connexion, mot de passe, invitations acceptées. */
 export class Accounts {
@@ -21,6 +14,7 @@ export class Accounts {
         private readonly repo: IAccountRepository,
         private readonly passwords: IPasswordHasher,
         private readonly auth: Authenticator,
+        private readonly policy: PasswordPolicy,
         private readonly options: { adminApiKey: string | undefined; allowSignup: boolean },
     ) {}
 
@@ -37,7 +31,7 @@ export class Accounts {
         if (this.options.adminApiKey && !(input.adminKey && safeEqual(input.adminKey, this.options.adminApiKey))) {
             throw new UnauthorizedError("The admin API key is required to create the first account");
         }
-        checkPassword(input.password);
+        this.policy.check(input.password, input);
         const user = await this.repo.createUser({
             email: input.email,
             name: input.name,
@@ -53,7 +47,7 @@ export class Accounts {
     async signup(input: NewAccountInput & { workspaceName: string }): Promise<{ user: User; workspace: Workspace }> {
         if (!this.options.allowSignup) throw new ForbiddenError("Sign-up is disabled on this instance: ask for an invitation");
         if (await this.setupRequired()) throw new BusinessRuleError("SETUP_REQUIRED", "Create the first account with /api/auth/setup");
-        checkPassword(input.password);
+        this.policy.check(input.password, input);
         const user = await this.repo.createUser({
             email: input.email,
             name: input.name,
@@ -79,7 +73,7 @@ export class Accounts {
         if (!user || !(await this.passwords.verify(current, user.passwordHash))) {
             throw new UnauthorizedError("Current password is wrong");
         }
-        checkPassword(next);
+        this.policy.check(next, user);
         return this.repo.updatePassword(user.id, await this.passwords.hash(next));
     }
 
@@ -101,7 +95,7 @@ export class Accounts {
             }
         } else {
             if (!input.name) throw new BusinessRuleError("NAME_REQUIRED", "A name is required to create the account");
-            checkPassword(input.password);
+            this.policy.check(input.password, { email: invitation.email, name: input.name });
             user = await this.repo.createUser({
                 email: invitation.email,
                 name: input.name,

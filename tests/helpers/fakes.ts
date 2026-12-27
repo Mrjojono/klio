@@ -248,6 +248,10 @@ export class InMemoryAccounts implements IAccountRepository {
     async createPasswordReset(userId: string, tokenHash: string, expiresAt: Date) {
         this.resets.set(tokenHash, { userId, expiresAt, used: false });
     }
+    async findPasswordResetUser(tokenHash: string, at: Date) {
+        const r = this.resets.get(tokenHash);
+        return r && !r.used && r.expiresAt > at ? (this.users.get(r.userId) ?? null) : null;
+    }
     async consumePasswordReset(tokenHash: string, at: Date) {
         const r = this.resets.get(tokenHash);
         if (!r || r.used || r.expiresAt <= at) return null;

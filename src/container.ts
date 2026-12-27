@@ -16,6 +16,7 @@ import { Accounts } from "./application/accounts/Accounts";
 import { Authenticator } from "./application/accounts/Authenticator";
 import { SessionTokens } from "./application/accounts/tokens";
 import { InvitationMailer } from "./application/accounts/InvitationMailer";
+import { PasswordPolicy } from "./application/accounts/PasswordPolicy";
 import { PasswordReset } from "./application/accounts/PasswordReset";
 import { WorkspaceAdmin } from "./application/accounts/WorkspaceAdmin";
 import { AuditLog } from "./application/audit/AuditLog";
@@ -317,9 +318,10 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
     });
     const campaignTracker = new CampaignTracker(repos.campaigns, userAgents, alerts);
 
+    const passwordPolicy = new PasswordPolicy(() => detection.current().passwordWords);
     const useCases = {
-        passwordReset: new PasswordReset(repos.accounts, passwords, mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger),
-        accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
+        passwordReset: new PasswordReset(repos.accounts, passwords, passwordPolicy, mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger),
+        accounts: new Accounts(repos.accounts, passwords, auth, passwordPolicy, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
         workspaces: new WorkspaceAdmin(repos.accounts, new InvitationMailer(mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger)),
         createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains, repos.folders, audit, repos.qrPlaces),
         updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains, repos.folders, repos.qrPlaces),

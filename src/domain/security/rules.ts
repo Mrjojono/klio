@@ -61,6 +61,8 @@ export type DetectionRules = {
     shorteners: string[];
     /** Fragments de noms d'opérateurs (ASN) : hébergeurs et réseaux mobiles. */
     networks: { hosting: string[]; mobile: string[] };
+    /** Mots refusés comme base d'un mot de passe de compte. */
+    passwordWords: string[];
     scores: Record<HeuristicCode, number>;
     limits: DetectionLimits;
 };

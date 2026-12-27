@@ -63,6 +63,11 @@ export class PrismaAccountRepository implements IAccountRepository {
         await this.prisma.passwordReset.create({ data: { userId, tokenHash, expiresAt } });
     }
 
+    async findPasswordResetUser(tokenHash: string, at: Date): Promise<User | null> {
+        const row = await this.prisma.passwordReset.findFirst({ where: { tokenHash, usedAt: null, expiresAt: { gt: at } } });
+        return row && this.findUserById(row.userId);
+    }
+
     async consumePasswordReset(tokenHash: string, at: Date): Promise<string | null> {
         const { count } = await this.prisma.passwordReset.updateMany({ where: { tokenHash, usedAt: null, expiresAt: { gt: at } }, data: { usedAt: at } });
         if (!count) return null;
