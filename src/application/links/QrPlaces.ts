@@ -7,7 +7,7 @@ import type { IQrPlaceRepository, PageQuery } from "../../domain/repositories";
 export class QrPlaces {
     constructor(private readonly places: IQrPlaceRepository) {}
 
-    list(scope: Scope, query: PageQuery & { search?: string }) {
+    list(scope: Scope, query: PageQuery & { search?: string; ids?: string[] }) {
         return this.places.list({ ...query, workspaceId: scope.workspaceId });
     }
 

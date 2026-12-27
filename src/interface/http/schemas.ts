@@ -107,7 +107,17 @@ export const LinkParams = z.object({ ref: z.string().min(1).max(64).describe("id
 
 const Limit = (max: number, dflt: number) => z.coerce.number().int().min(1).max(max).default(dflt);
 
+/** Liste séparée par des virgules, 100 valeurs au plus (une page). */
+const ListOf = <T extends z.ZodType<unknown, string>>(item: T) =>
+    z
+        .string()
+        .max(8_000)
+        .transform((s) => s.split(",").filter(Boolean))
+        .pipe(z.array(item).max(100))
+        .optional();
+
 export const ListLinksQuery = z.object({
+    codes: ListOf(z.string().max(64)).describe("Only these short codes, separated by commas (up to 100)"),
     limit: Limit(100, 50),
     cursor: z.string().optional(),
     status: z.enum(LinkStatus).optional(),
@@ -341,6 +351,12 @@ export const QrPlaceBody = z.object({
     name: GroupName,
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
+});
+export const QrPlaceListQuery = z.object({
+    limit: Limit(100, 50),
+    cursor: z.string().optional(),
+    q: z.string().max(200).optional(),
+    ids: ListOf(z.uuid()).describe("Only these places, separated by commas (up to 100)"),
 });
 export const QrPlacePatch = QrPlaceBody.partial();
 export const AccuracyQuery = z.object({ from: IsoDate.optional(), to: IsoDate.optional() });

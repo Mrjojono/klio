@@ -67,6 +67,7 @@ export class PrismaLinkRepository implements ILinkRepository {
             tags: query.tag ? { has: query.tag } : undefined,
             folderId: query.folderId === "none" ? null : query.folderId,
             qrPlaceId: query.qrPlaceId,
+            code: query.codes ? { in: query.codes } : undefined,
             campaigns: query.campaignId ? { some: { campaignId: query.campaignId } } : undefined,
             OR: query.search
                 ? [

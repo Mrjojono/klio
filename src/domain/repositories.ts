@@ -43,6 +43,7 @@ export type LinkListQuery = PageQuery & {
     folderId?: string;
     campaignId?: string;
     qrPlaceId?: string;
+    codes?: string[];
 };
 
 export interface ILinkRepository {
@@ -367,7 +368,7 @@ export interface ILinkFolderRepository {
 }
 
 export interface IQrPlaceRepository {
-    list(query: PageQuery & { workspaceId: string; search?: string }): Promise<Page<QrPlaceWithCounts>>;
+    list(query: PageQuery & { workspaceId: string; search?: string; ids?: string[] }): Promise<Page<QrPlaceWithCounts>>;
     findById(id: string): Promise<QrPlace | null>;
     /** Lève ConflictError("PLACE_NAME_TAKEN") si le nom existe déjà dans le workspace. */
     create(workspaceId: string, input: QrPlaceInput): Promise<QrPlace>;

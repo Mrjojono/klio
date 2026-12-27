@@ -362,6 +362,10 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect((await get(`/api/overview?qrPlaceId=${place.id}&cityRisk=high`)).json().summary.clicks).toBe(1);
         expect((await get(`/api/links?qrPlaceId=${place.id}`)).json().items).toHaveLength(1);
 
+        expect((await get(`/api/links?codes=${link.code},nope`)).json().items).toMatchObject([{ code: link.code }]);
+        expect((await get(`/api/qr-places?ids=${place.id}`)).json().items).toHaveLength(1);
+        expect((await get("/api/qr-places?ids=1")).statusCode).toBe(400);
+
         const inject = (method: "PATCH" | "DELETE", url: string, payload?: object) => app.inject({ method, url, headers: payload ? json : auth, payload: payload && JSON.stringify(payload) });
         expect((await inject("PATCH", `/api/qr-places/${place.id}`, { latitude: 9.6 })).json()).toMatchObject({ latitude: 9.6, longitude: 1.1861 });
         expect((await inject("DELETE", `/api/qr-places/${place.id}`)).statusCode).toBe(204);

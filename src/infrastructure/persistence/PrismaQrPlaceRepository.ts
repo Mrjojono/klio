@@ -8,9 +8,9 @@ import { isUniqueViolation, paginate } from "./mappers";
 export class PrismaQrPlaceRepository implements IQrPlaceRepository {
     constructor(private readonly prisma: PrismaClient) {}
 
-    async list(query: PageQuery & { workspaceId: string; search?: string }): Promise<Page<QrPlaceWithCounts>> {
+    async list(query: PageQuery & { workspaceId: string; search?: string; ids?: string[] }): Promise<Page<QrPlaceWithCounts>> {
         const rows = await this.prisma.qrPlace.findMany({
-            where: { workspaceId: query.workspaceId, name: query.search ? { contains: query.search, mode: "insensitive" } : undefined },
+            where: { workspaceId: query.workspaceId, id: query.ids ? { in: query.ids } : undefined, name: query.search ? { contains: query.search, mode: "insensitive" } : undefined },
             orderBy: [{ createdAt: "desc" }, { id: "desc" }],
             take: query.limit + 1,
             ...(query.cursor ? { cursor: { id: query.cursor }, skip: 1 } : {}),

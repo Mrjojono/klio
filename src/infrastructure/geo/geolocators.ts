@@ -60,9 +60,17 @@ export function guessOf(source: GeoSource, res: CityResponse | null): GeoGuess |
     };
 }
 
-/** Fichier lu à la demande par le système : plusieurs bases tiennent dans une petite mémoire. */
-async function openMapped<T extends CityResponse | AsnResponse>(path: string): Promise<Reader<T>> {
-    const bytes = Bun.mmap(path);
+/**
+ * Fichier lu à la demande par le système : plusieurs bases tiennent dans une petite mémoire.
+ * `Bun.mmap` demande le droit d'écriture ; sur un fichier protégé, il est chargé en entier.
+ */
+export async function openMapped<T extends CityResponse | AsnResponse>(path: string): Promise<Reader<T>> {
+    let bytes: Uint8Array;
+    try {
+        bytes = Bun.mmap(path);
+    } catch {
+        bytes = await Bun.file(path).bytes();
+    }
     return new Reader<T>(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
 }
 

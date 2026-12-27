@@ -2,7 +2,7 @@ import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Container } from "../../../container";
 import { AccuracyResponse, QrPlacePageResponse, QrPlaceResponse } from "../responses";
-import { AccuracyQuery, CampaignListQuery, QrPlaceBody, QrPlacePatch } from "../schemas";
+import { AccuracyQuery, QrPlaceBody, QrPlaceListQuery, QrPlacePatch } from "../schemas";
 
 const IdParams = z.object({ id: z.uuid() });
 const DEFAULT_PERIOD_MS = 90 * 86_400_000;
@@ -14,7 +14,7 @@ export function qrPlaceRoutes(c: Container): FastifyPluginAsyncZod {
     return async (app) => {
         app.get(
             "/qr-places",
-            { schema: { tags, summary: "Places with a QR code, with their links and clicks (cursor pagination)", querystring: CampaignListQuery, response: { 200: QrPlacePageResponse } } },
+            { schema: { tags, summary: "Places with a QR code, with their links and clicks (cursor pagination)", querystring: QrPlaceListQuery, response: { 200: QrPlacePageResponse } } },
             async (req) => {
                 const { q, ...page } = req.query;
                 return places.list(req.principal, { ...page, search: q });
