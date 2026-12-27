@@ -135,6 +135,27 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect((await post("/api/auth/login", { email: "oubli@entreprise.fr", password: "nouveau-mot-de-passe" })).statusCode).toBe(200);
     });
 
+    it("pages visiteurs : signalement par formulaire et en-têtes de sécurité, sans toucher aux redirections", async () => {
+        await create({ targetUrl: "https://example.com", alias: "signaler" });
+        const form = await app.inject({ method: "GET", url: "/signaler/report" });
+        expect(form.statusCode).toBe(200);
+        expect(form.headers["content-security-policy"]).toContain("default-src 'none'");
+        expect(form.headers["x-frame-options"]).toBe("DENY");
+        expect(form.headers["x-content-type-options"]).toBe("nosniff");
+        const sentReport = await app.inject({
+            method: "POST",
+            url: "/signaler/report",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            payload: "reason=phishing&details=faux+site",
+        });
+        expect(sentReport.statusCode).toBeLessThan(300);
+        expect(String(sentReport.headers["content-type"])).toContain("text/html");
+        expect(await c.prisma.abuseReport.count()).toBe(1);
+        const redirect = await click("signaler");
+        expect(redirect.statusCode).toBe(302);
+        expect(redirect.headers["referrer-policy"]).toBeUndefined();
+    });
+
     it("la limite de connexion ne compte que les échecs", async () => {
         await setup("limite@entreprise.fr");
         const limited = await buildApp(c);
