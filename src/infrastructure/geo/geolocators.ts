@@ -1,4 +1,5 @@
-import maxmind, { type AsnResponse, type CityResponse, type Reader } from "maxmind";
+import { Reader, type AsnResponse, type CityResponse } from "maxmind";
+import { cityName, combineGuesses, type GeoGuess, type GeoSource } from "../../domain/geo";
 import type { NetworkType } from "../../domain/entities/ClickEvent";
 import type { GeoData } from "../../domain/repositories";
 import type { IGeoLocator } from "../../domain/services";
@@ -25,6 +26,7 @@ export function coordinates(latitude: number | undefined, longitude: number | un
 }
 
 export class NoopGeoLocator implements IGeoLocator {
+    readonly sources: GeoSource[] = [];
     async lookup(): Promise<GeoData | null> {
         return null;
     }
@@ -33,44 +35,78 @@ export class NoopGeoLocator implements IGeoLocator {
     }
 }
 
+type LocalBase = { source: GeoSource; read: (ip: string) => CityResponse | null };
+
+/** Quelle base est dans ce fichier, d'après ses métadonnées. */
+export function sourceOf(databaseType: string): GeoSource {
+    if (/dbip/i.test(databaseType)) return "dbip";
+    return /ip2l/i.test(databaseType) ? "ip2location" : "geolite2";
+}
+
+/** Réponse d'une base au format commun, position arrondie. */
+export function guessOf(source: GeoSource, res: CityResponse | null): GeoGuess | null {
+    if (!res) return null;
+    const timezone = res.location?.time_zone;
+    return {
+        source,
+        countryCode: res.country?.iso_code ?? null,
+        country: res.country?.names?.en ?? null,
+        region: res.subdivisions?.[0]?.names?.en ?? null,
+        city: cityName(res.city?.names?.en),
+        ...coordinates(res.location?.latitude, res.location?.longitude),
+        // Certaines bases donnent un décalage (« +00:00 ») au lieu d'un fuseau.
+        timezone: timezone?.includes("/") ? timezone : null,
+        radiusKm: res.location?.accuracy_radius ?? null,
+    };
+}
+
 /**
- * Bases MMDB locales (MaxMind GeoLite2 ou DB-IP Lite, même format) : aucune IP envoyée à un tiers,
- * lookup en microsecondes, donc utilisable dans la redirection (routage par pays).
- * La base ASN, facultative, donne le réseau d'origine (FAI, entreprise, hébergeur).
+ * Fichier lu à la demande par le système : plusieurs bases tiennent dans une petite mémoire.
+ * `Bun.mmap` demande le droit d'écriture ; sur un fichier protégé, il est chargé en entier.
  */
-export class MaxMindGeoLocator implements IGeoLocator {
-    private constructor(
-        private readonly city: Reader<CityResponse>,
-        private readonly asn: Reader<AsnResponse> | null,
+export async function openMapped<T extends CityResponse | AsnResponse>(path: string): Promise<Reader<T>> {
+    let bytes: Uint8Array;
+    try {
+        bytes = Bun.mmap(path);
+    } catch {
+        bytes = await Bun.file(path).bytes();
+    }
+    return new Reader<T>(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+}
+
+/**
+ * Bases MMDB locales (DB-IP Lite, GeoLite2, IP2Location LITE : même format). Aucune IP envoyée à un
+ * tiers, réponse en microsecondes, donc utilisable dans la redirection (routage par pays). Avec
+ * plusieurs bases, voir `combineGuesses`. La base ASN, facultative, donne le réseau d'origine.
+ */
+export class LocalGeoLocator implements IGeoLocator {
+    readonly sources: GeoSource[];
+
+    constructor(
+        private readonly bases: LocalBase[],
+        private readonly asn: Pick<Reader<AsnResponse>, "get"> | null,
         /** Fragments d'opérateurs en vigueur (règles de détection, modifiables à chaud). */
         private readonly networks: () => DetectionRules["networks"],
-    ) {}
+    ) {
+        this.sources = bases.map((b) => b.source);
+    }
 
-    static async open(cityPath: string, asnPath: string | undefined, networks: () => DetectionRules["networks"]): Promise<MaxMindGeoLocator> {
-        const [city, asn] = await Promise.all([
-            maxmind.open<CityResponse>(cityPath),
-            asnPath ? maxmind.open<AsnResponse>(asnPath) : Promise.resolve(null),
-        ]);
-        return new MaxMindGeoLocator(city, asn, networks);
+    /** `paths` : par ordre de préférence quand les bases ne s'accordent pas. */
+    static async open(paths: string[], asnPath: string | undefined, networks: () => DetectionRules["networks"]): Promise<LocalGeoLocator> {
+        const readers = await Promise.all(paths.map((p) => openMapped<CityResponse>(p)));
+        const bases = readers.map((r) => ({ source: sourceOf(r.metadata.databaseType), read: (ip: string) => r.get(ip) }));
+        return new LocalGeoLocator(bases, asnPath ? await openMapped<AsnResponse>(asnPath) : null, networks);
     }
 
     lookupSync(ip: string): GeoData | null {
         if (!isPublicIp(ip)) return null;
-        const res = this.city.get(ip);
+        const guesses = this.bases.map((b) => guessOf(b.source, b.read(ip))).filter((g) => g !== null);
         const as = this.asn?.get(ip) ?? null;
-        if (!res && !as) return null;
+        if (!guesses.length && !as) return null;
         const asOrg = as?.autonomous_system_organization ?? null;
-        return {
-            country: res?.country?.names.en ?? null,
-            countryCode: res?.country?.iso_code ?? null,
-            city: res?.city?.names.en ?? null,
-            region: res?.subdivisions?.[0]?.names.en ?? null,
-            ...coordinates(res?.location?.latitude, res?.location?.longitude),
-            timezone: res?.location?.time_zone ?? null,
-            asn: as?.autonomous_system_number ?? null,
-            asOrg,
-            network: asOrg ? networkFromOrg(asOrg, this.networks()) : null,
-        };
+        const network = asOrg ? networkFromOrg(asOrg, this.networks()) : null;
+        const { guesses: geoGuesses, ...place } = combineGuesses(guesses, network);
+        return { ...place, geoGuesses, asn: as?.autonomous_system_number ?? null, asOrg, network };
     }
 
     async lookup(ip: string): Promise<GeoData | null> {
@@ -113,6 +149,8 @@ function ipApiNetwork(data: IpApiResponse): NetworkType | null {
  * en production, préférer une base locale (`bun run geo:download`).
  */
 export class IpApiGeoLocator implements IGeoLocator {
+    readonly sources: GeoSource[] = ["ipapi"];
+
     lookupSync(): GeoData | null {
         return null;
     }
@@ -122,17 +160,19 @@ export class IpApiGeoLocator implements IGeoLocator {
         const data = await IpApiGeoLocator.fetch(ip);
         if (data.status !== "success") return null;
         const asn = data.as ? Number(/^AS(\d+)/.exec(data.as)?.[1]) || null : null;
-        return {
+        const network = ipApiNetwork(data);
+        const guess: GeoGuess = {
+            source: "ipapi",
             country: data.country ?? null,
             countryCode: data.countryCode ?? null,
-            city: data.city ?? null,
+            city: cityName(data.city),
             region: data.regionName ?? null,
             ...coordinates(data.lat, data.lon),
             timezone: data.timezone ?? null,
-            asn,
-            asOrg: data.org || data.isp || data.asname || null,
-            network: ipApiNetwork(data),
+            radiusKm: null,
         };
+        const { guesses: geoGuesses, ...place } = combineGuesses([guess], network);
+        return { ...place, geoGuesses, asn, asOrg: data.org || data.isp || data.asname || null, network };
     }
 
     /** `ip` vide : ip-api répond pour l'adresse publique de l'appelant. */
@@ -156,6 +196,10 @@ export class LocalNetworkGeoLocator implements IGeoLocator {
     private pending: Promise<string | null> | null = null;
 
     constructor(private readonly inner: IGeoLocator) {}
+
+    get sources() {
+        return this.inner.sources;
+    }
 
     private resolvePublicIp(): Promise<string | null> {
         this.pending ??= IpApiGeoLocator.fetch("")

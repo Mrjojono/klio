@@ -19,6 +19,7 @@ export const DIMENSIONS = [
     "utmSource",
     "utmMedium",
     "utmCampaign",
+    "cityRisk",
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
 /** Lieu sur la carte. Sans coordonnées : pays seul (clic ancien, ou ville inconnue). */
@@ -68,7 +69,7 @@ export type ConversionTotals = { type: string; count: number; currency: string |
  * Périmètre d'une statistique : toujours un workspace (isolation), restreint au besoin à un
  * lien, un dossier ou une campagne marketing, et filtré par dimension.
  */
-export type AnalyticsScope = { workspaceId: string; linkId?: string; folderId?: string; campaignId?: string; filters?: AnalyticsFilters; /** Clics situés dans ce polygone ; ceux sans position en sont exclus. */ area?: Area };
+export type AnalyticsScope = { workspaceId: string; linkId?: string; folderId?: string; campaignId?: string; qrPlaceId?: string; filters?: AnalyticsFilters; /** Clics situés dans ce polygone ; ceux sans position en sont exclus. */ area?: Area };
 
 /** Un clic à exporter : ni IP, ni empreinte, ni user-agent complet. */
 export type ClickRow = {
@@ -90,6 +91,7 @@ export type ClickRow = {
     utmSource: string | null;
     utmMedium: string | null;
     utmCampaign: string | null;
+    cityRisk: string | null;
     isBot: boolean;
 };
 

@@ -55,8 +55,8 @@ export class PrismaLinkRepository implements ILinkRepository {
         await this.prisma.link.delete({ where: { id } });
     }
 
-    async isInGroups(id: string, { folderId, campaignId }: { folderId?: string; campaignId?: string }): Promise<boolean> {
-        const where = { id, folderId, campaigns: campaignId ? { some: { campaignId } } : undefined };
+    async isInGroups(id: string, { folderId, campaignId, qrPlaceId }: { folderId?: string; campaignId?: string; qrPlaceId?: string }): Promise<boolean> {
+        const where = { id, folderId, qrPlaceId, campaigns: campaignId ? { some: { campaignId } } : undefined };
         return (await this.prisma.link.count({ where })) > 0;
     }
 
@@ -66,6 +66,8 @@ export class PrismaLinkRepository implements ILinkRepository {
             status: query.status,
             tags: query.tag ? { has: query.tag } : undefined,
             folderId: query.folderId === "none" ? null : query.folderId,
+            qrPlaceId: query.qrPlaceId,
+            code: query.codes ? { in: query.codes } : undefined,
             campaigns: query.campaignId ? { some: { campaignId: query.campaignId } } : undefined,
             OR: query.search
                 ? [

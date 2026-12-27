@@ -1,3 +1,4 @@
+import { CITY_RISKS, GEO_SOURCES } from "../../domain/geo";
 /**
  * Schémas des réponses : ils documentent l'API (OpenAPI → types du frontend) et filtrent
  * à la sérialisation tout champ non déclaré (aucune fuite accidentelle).
@@ -124,6 +125,8 @@ export const LinkResponse = z.object({
     domain: z.string().nullable(),
     /** Dossier de classement ; null : non classé. */
     folderId: z.string().nullable(),
+    /** Lieu où le QR code est posé ; null : aucun. */
+    qrPlaceId: z.string().nullable(),
     qrUrl: z.string(),
     targetUrl: z.string(),
     title: z.string().nullable(),
@@ -207,6 +210,7 @@ export const LinkStatsResponse = z.object({
         utmSource: Breakdown,
         utmMedium: Breakdown,
         utmCampaign: Breakdown,
+        cityRisk: Breakdown,
     }),
     conversions: z.object({
         totals: z.array(z.object({ type: z.string(), count: z.number(), currency: z.string().nullable(), amount: z.number() })),
@@ -234,6 +238,7 @@ export const ClickResponse = z.object({
     countryCode: z.string().nullable(),
     city: z.string().nullable(),
     region: z.string().nullable(),
+    cityRisk: z.enum(CITY_RISKS).nullable().describe("How likely the city is wrong: it comes from the IP address"),
     timezone: z.string().nullable(),
     asn: z.number().nullable(),
     asOrg: z.string().nullable(),
@@ -368,6 +373,24 @@ export const ClickAlertSettingsResponse = z.object({
 // --- Dossiers et campagnes marketing --------------------------------------------------
 
 export const FolderResponse = z.object({ id: z.string(), name: z.string(), linkCount: z.number().optional(), createdAt: DateTime });
+export const QrPlaceResponse = z.object({ id: z.string(), name: z.string(), latitude: z.number(), longitude: z.number(), createdAt: DateTime });
+export const QrPlacePageResponse = Page(QrPlaceResponse.extend({ linkCount: z.number(), clicks: z.number() }));
+export const AccuracyResponse = z.object({
+    from: DateTime,
+    to: DateTime,
+    /** Databases in use now. */
+    sources: z.array(z.enum(GEO_SOURCES)),
+    items: z.array(
+        z.object({
+            source: z.string().describe("A database, or combined: the position Klio keeps"),
+            network: z.string().describe("all, or a network type"),
+            clicks: z.number(),
+            medianKm: z.number(),
+            p90Km: z.number(),
+            within50Km: z.number().describe("Share of clicks located less than 50 km from the real place"),
+        }),
+    ),
+});
 export const FolderListResponse = z.object({ items: z.array(FolderResponse) });
 
 export const MarketingCampaignResponse = z.object({
@@ -459,6 +482,8 @@ export const PlacesResponse = z.object({
     located: z.number(),
     unlocated: z.number(),
     hasMore: z.boolean(),
+    /** IP location databases in use, to credit next to the map. */
+    sources: z.array(z.enum(GEO_SOURCES)),
 });
 
 export const OverviewResponse = z.object({

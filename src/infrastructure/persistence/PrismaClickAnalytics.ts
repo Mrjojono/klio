@@ -7,6 +7,7 @@ import {
     type ClickRow,
     type BreakdownRow,
     type ConversionRow,
+    type ClickPlace,
     type ClickPlaces,
     type ConversionTotals,
     type Dimension,
@@ -16,6 +17,8 @@ import {
     type TimeBucket,
     type TopLinkRow,
 } from "../../domain/analytics";
+import { distanceKm } from "../../domain/area";
+import { SAME_CITY_KM } from "../../domain/geo";
 import { estimateVisitors } from "../../shared/visitorSketch";
 
 /** Colonnes autorisées : jamais de nom de colonne venant directement de la requête. */
@@ -34,6 +37,7 @@ const COLUMNS: Record<Dimension, string> = {
     utmSource: "utmSource",
     utmMedium: "utmMedium",
     utmCampaign: "utmCampaign",
+    cityRisk: "cityRisk",
 };
 
 /**
@@ -85,6 +89,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
                 Prisma.sql`${col("linkId")} IN (SELECT "linkId" FROM "MarketingCampaignLink" WHERE "campaignId" = ${scope.campaignId})`,
             );
         }
+        if (scope.qrPlaceId) parts.push(Prisma.sql`${col("linkId")} IN (SELECT "id" FROM "Link" WHERE "qrPlaceId" = ${scope.qrPlaceId})`);
         parts.push(...this.filters(scope, alias));
         return Prisma.join(parts, " AND ");
     }
@@ -298,10 +303,12 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
         const unlocated = rows[0]?.value === "unknown" ? rows[0].clicks : 0;
         const known = rows.filter((r) => r.value !== "unknown");
         return {
-            places: known.slice(0, limit).map(({ value, clicks }) => {
-                const [countryCode, country, latitude = null, longitude = null, city = null] = JSON.parse(value) as PlaceValue;
-                return { countryCode, country, city, latitude, longitude, clicks };
-            }),
+            places: sameCities(
+                known.slice(0, limit).map(({ value, clicks }) => {
+                    const [countryCode, country, latitude = null, longitude = null, city = null] = JSON.parse(value) as PlaceValue;
+                    return { countryCode, country, city, latitude, longitude, clicks };
+                }),
+            ),
             located: (rows[0]?.total ?? 0) - unlocated,
             unlocated,
             hasMore: known.length > limit,
@@ -313,7 +320,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
         return this.prisma.$queryRaw<ClickRow[]>`
             SELECT c."id", c."clickedAt", l."code" AS link, c."country", c."region", c."city", c."latitude", c."longitude",
                    c."device", c."browser", c."os", c."language", c."asOrg", c."network", c."refererHost",
-                   c."utmSource", c."utmMedium", c."utmCampaign", c."isBot"
+                   c."utmSource", c."utmMedium", c."utmCampaign", c."cityRisk", c."isBot"
             FROM "ClickEvent" c JOIN "Link" l ON l."id" = c."linkId"
             WHERE ${this.events(scope, range, "c")} ${next}
             ORDER BY c."clickedAt" DESC, c."id" DESC LIMIT ${limit}`;
@@ -445,11 +452,25 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     }
 }
 
+/** Une ville connue sous plusieurs positions proches (quartiers, bases différentes) ne fait qu'un lieu, à la plus cliquée. */
+function sameCities(places: ClickPlace[]): ClickPlace[] {
+    const byName = new Map<string, ClickPlace[]>();
+    for (const p of places) {
+        const key = JSON.stringify([p.countryCode, p.city]);
+        const known = byName.get(key) ?? [];
+        const same = p.city === null ? undefined : known.find((k) => distanceKm([k.longitude!, k.latitude!], [p.longitude!, p.latitude!]) <= SAME_CITY_KM);
+        if (same) same.clicks += p.clicks;
+        else byName.set(key, [...known, { ...p }]);
+    }
+    return [...byName.values()].flat().sort((a, b) => b.clicks - a.clicks);
+}
+
 /** Périmètre sur la table Link (alias l) : conversions. */
 function linkScope(scope: AnalyticsScope) {
     const parts = [Prisma.sql`l."workspaceId" = ${scope.workspaceId}`];
     if (scope.linkId) parts.push(Prisma.sql`l."id" = ${scope.linkId}`);
     if (scope.folderId) parts.push(Prisma.sql`l."folderId" = ${scope.folderId}`);
+    if (scope.qrPlaceId) parts.push(Prisma.sql`l."qrPlaceId" = ${scope.qrPlaceId}`);
     if (scope.campaignId) {
         parts.push(Prisma.sql`l."id" IN (SELECT "linkId" FROM "MarketingCampaignLink" WHERE "campaignId" = ${scope.campaignId})`);
     }

@@ -277,14 +277,14 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         const base = `/api/analytics/places?linkId=${link.id}`;
         const togo = { ...lome, clicks: 5 };
         const france = { country: "France", countryCode: "FR", city: null, latitude: null, longitude: null, clicks: 5 };
-        const expected = { places: expect.arrayContaining([togo, france]), located: 10, unlocated: 4, hasMore: false };
+        const expected = { places: expect.arrayContaining([togo, france]), located: 10, unlocated: 4, hasMore: false, sources: [] };
 
         const recent = (await get(base)).json();
         expect(recent).toEqual(expected);
         expect(recent.places).toHaveLength(2);
         expect((await get(`${base}&includeBots=true`)).json().located).toBe(11);
         const filtered = (await get(`${base}&country=Togo`)).json();
-        expect(filtered).toEqual({ places: [togo], located: 5, unlocated: 0, hasMore: false });
+        expect(filtered).toEqual({ places: [togo], located: 5, unlocated: 0, hasMore: false, sources: [] });
         expect((await get(`${base}&limit=1`)).json()).toMatchObject({ places: [{ clicks: 5 }], located: 10, unlocated: 4, hasMore: true });
 
         await c.repos.analytics.rebuildDay(at);
@@ -325,6 +325,63 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect(clicks.body).not.toContain("agent-secret");
         expect((await get(`/api/analytics/clicks.csv?area=1,1;2,2`)).statusCode).toBe(400);
         expect((await get(`/api/overview?area=1,1;2,2;3,300`)).statusCode).toBe(400);
+    });
+
+    it("lieux à QR code : liens, chiffres, erreur mesurée de chaque base", async () => {
+        const place = (await post("/api/qr-places", { name: `Kara market ${run}`, latitude: 9.5511, longitude: 1.1861 })).json();
+        expect((await post("/api/qr-places", { name: `Kara market ${run}`, latitude: 1, longitude: 1 })).json().error.code).toBe("PLACE_NAME_TAKEN");
+        expect((await post("/api/qr-places", { name: "x", latitude: 91, longitude: 1 })).statusCode).toBe(400);
+        const bulk = (await post("/api/links/bulk", { links: [{ targetUrl: "https://example.com/p", qrPlaceId: place.id }, { targetUrl: "https://example.com/p", qrPlaceId: crypto.randomUUID() }] })).json().results;
+        expect(bulk.map((r: { ok: boolean }) => r.ok)).toEqual([true, false]);
+        const link = bulk[0].link;
+        expect(link.qrPlaceId).toBe(place.id);
+
+        const at = new Date(Date.now() - DAY);
+        const near = [9.6, 1.2];
+        const lome = [6.1, 1.2];
+        const add = (n: number, extra: object) => c.prisma.clickEvent.createMany({ data: Array.from({ length: n }, () => ({ linkId: link.id, userAgent: "t", clickedAt: at, ...extra })) });
+        await add(3, { city: "Lomé", country: "Togo", countryCode: "TG", latitude: 6.1, longitude: 1.2, network: "isp", cityRisk: "medium", geoGuesses: { dbip: lome, geolite2: near } });
+        await add(1, { city: "Lomé", country: "Togo", countryCode: "TG", latitude: 6.1, longitude: 1.2, network: "mobile", cityRisk: "high", geoGuesses: { dbip: lome } });
+        await add(5, { isBot: true, geoGuesses: { dbip: near } });
+        await add(1, {});
+
+        const { items } = (await get("/api/qr-places/accuracy")).json();
+        const of = (source: string, network = "all") => items.find((i: { source: string; network: string }) => i.source === source && i.network === network);
+        expect(of("dbip")).toMatchObject({ clicks: 4, within50Km: 0 });
+        expect(Math.round(of("dbip").medianKm / 10)).toBe(38);
+        expect(of("geolite2")).toMatchObject({ clicks: 3, within50Km: 1 });
+        expect(of("geolite2").medianKm).toBeLessThan(10);
+        expect(of("combined").clicks).toBe(4);
+        expect(of("dbip", "mobile").clicks).toBe(1);
+
+        const listed = (await get(`/api/qr-places?q=${run}`)).json().items;
+        expect(listed).toMatchObject([{ id: place.id, linkCount: 1 }]);
+        const seen = (await get(`/api/overview?qrPlaceId=${place.id}`)).json();
+        expect(seen.summary.clicks).toBe(5);
+        expect(seen.breakdowns.cityRisk).toEqual([{ value: "medium", clicks: 3 }, { value: "high", clicks: 1 }, { value: "unknown", clicks: 1 }]);
+        expect((await get(`/api/overview?qrPlaceId=${place.id}&cityRisk=high`)).json().summary.clicks).toBe(1);
+        expect((await get(`/api/links?qrPlaceId=${place.id}`)).json().items).toHaveLength(1);
+
+        expect((await get(`/api/links?codes=${link.code},nope`)).json().items).toMatchObject([{ code: link.code }]);
+        expect((await get(`/api/qr-places?ids=${place.id}`)).json().items).toHaveLength(1);
+        expect((await get("/api/qr-places?ids=1")).statusCode).toBe(400);
+
+        const inject = (method: "PATCH" | "DELETE", url: string, payload?: object) => app.inject({ method, url, headers: payload ? json : auth, payload: payload && JSON.stringify(payload) });
+        expect((await inject("PATCH", `/api/qr-places/${place.id}`, { latitude: 9.6 })).json()).toMatchObject({ latitude: 9.6, longitude: 1.1861 });
+        expect((await inject("DELETE", `/api/qr-places/${place.id}`)).statusCode).toBe(204);
+        expect((await get(`/api/links/${link.code}`)).json().qrPlaceId).toBeNull();
+    });
+
+    it("une ville placée à deux endroits voisins ne fait qu'un lieu, deux homonymes en font deux", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/h", alias: `same-${run}` })).json();
+        const at = (n: number, latitude: number, longitude: number) =>
+            c.prisma.clickEvent.createMany({ data: Array.from({ length: n }, () => ({ linkId: link.id, userAgent: "t", clickedAt: new Date(Date.now() - DAY), country: "Ghana", countryCode: "GH", city: "Accra", latitude, longitude })) });
+        await at(3, 5.6, -0.2);
+        await at(2, 5.7, -0.1);
+        await at(1, 9.4, -0.8);
+        const { places, located } = (await get(`/api/analytics/places?linkId=${link.id}`)).json();
+        expect(places.map((p: { latitude: number; clicks: number }) => [p.latitude, p.clicks])).toEqual([[5.6, 5], [9.4, 1]]);
+        expect(located).toBe(6);
     });
 
     it("conversions par source : ventes, montants par devise, filtres, longue période", async () => {

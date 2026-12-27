@@ -270,6 +270,7 @@ describe("ResolveRedirectUseCase", () => {
 
     it("un clic depuis un centre de données compte comme robot (scanner de messagerie)", async () => {
         const hosting: IGeoLocator = {
+            sources: [],
             lookupSync: () => ({ country: "United States", countryCode: "US", city: null, asn: 8075, asOrg: "Microsoft Corporation", network: "hosting" }),
             lookup: async () => null,
         };

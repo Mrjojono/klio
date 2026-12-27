@@ -9,6 +9,7 @@ import {
     type WebhookEvent,
     type WebhookPayload,
 } from "../../domain/entities/WebhookDelivery";
+import type { CityRisk, GuessedPositions } from "../../domain/geo";
 import type { RoutingConfig } from "../../domain/routing";
 
 export function toLink(row: PrismaLink): Link {
@@ -28,6 +29,7 @@ export function toLink(row: PrismaLink): Link {
         securityMode: row.securityMode,
         domainHost: row.domainHost,
         folderId: row.folderId,
+        qrPlaceId: row.qrPlaceId,
         expiresAt: row.expiresAt,
         maxClicks: row.maxClicks,
         clickCount: row.clickCount,
@@ -57,6 +59,7 @@ export function linkData(link: Link) {
         securityMode: link.securityMode,
         domainHost: link.domainHost,
         folderId: link.folderId,
+        qrPlaceId: link.qrPlaceId,
         expiresAt: link.expiresAt,
         maxClicks: link.maxClicks,
         status: link.status,
@@ -68,7 +71,12 @@ export function linkData(link: Link) {
 }
 
 export function toClick(row: PrismaClick): ClickEvent {
-    return { ...row, network: row.network as NetworkType | null };
+    return {
+        ...row,
+        network: row.network as NetworkType | null,
+        cityRisk: row.cityRisk as CityRisk | null,
+        geoGuesses: row.geoGuesses as GuessedPositions | null,
+    };
 }
 
 export function toDelivery(row: PrismaDelivery): WebhookDelivery {

@@ -16,6 +16,7 @@ export function presentLink(link: Link, baseUrl: string, extra: { webhookSecret?
         shortUrl: shortUrlOf(link, baseUrl),
         domain: link.domainHost,
         folderId: link.folderId,
+        qrPlaceId: link.qrPlaceId,
         /** Toujours sur l'hôte principal : le QR encode l'URL courte, domaine compris. */
         qrUrl: `${baseUrl.replace(/\/$/, "")}/${link.code}/qr`,
         targetUrl: link.targetUrl,

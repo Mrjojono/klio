@@ -1,3 +1,5 @@
+import type { CityRisk, GuessedPositions } from "../geo";
+
 /**
  * Type de réseau d'origine. `hosting` (centre de données) signale presque toujours un robot :
  * scanner de messagerie (Safe Links, Proofpoint…), aperçu de lien, crawler.
@@ -16,6 +18,10 @@ export type ClickEvent = {
     /** Position approximative (IP), arrondie à 0,1°. */
     latitude: number | null;
     longitude: number | null;
+    /** Risque que la ville soit fausse. */
+    cityRisk: CityRisk | null;
+    /** Position donnée par chaque base IP. */
+    geoGuesses: GuessedPositions | null;
     timezone: string | null;
     asn: number | null;
     asOrg: string | null;

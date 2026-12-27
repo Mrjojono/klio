@@ -48,6 +48,7 @@ export function makeLink(overrides: Partial<LinkProps> = {}): Link {
         securityMode: null,
         domainHost: null,
         folderId: null,
+        qrPlaceId: null,
         expiresAt: null,
         maxClicks: null,
         clickCount: 0,

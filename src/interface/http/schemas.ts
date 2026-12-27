@@ -73,6 +73,7 @@ export const CreateLinkBody = z.object({
     securityMode: SecurityModeSchema.nullable().optional().describe("Overrides the workspace security mode (ADMIN role); null: inherit"),
     domain: z.string().max(253).nullable().optional().describe("Verified custom domain of the workspace, e.g. go.example.com"),
     folderId: z.uuid().nullable().optional().describe("Folder of this workspace; null: unfiled"),
+    qrPlaceId: z.uuid().nullable().optional().describe("Place where the QR code of this link is displayed"),
     expiresAt: IsoDate.optional(),
     maxClicks: z.number().int().positive().optional(),
     webhookUrl: HttpUrl.optional(),
@@ -95,6 +96,7 @@ export const UpdateLinkBody = z
         securityMode: SecurityModeSchema.nullable().optional().describe("ADMIN role; null: inherit the workspace mode"),
         domain: z.string().max(253).nullable().optional().describe("Verified custom domain; null: Klio's own host"),
         folderId: z.uuid().nullable().optional().describe("Folder of this workspace; null: unfiled"),
+        qrPlaceId: z.uuid().nullable().optional().describe("Place where the QR code is displayed; null: none"),
         expiresAt: IsoDate.nullable().optional(),
         maxClicks: z.number().int().positive().nullable().optional(),
         status: z.enum(LinkStatus).optional(),
@@ -105,7 +107,17 @@ export const LinkParams = z.object({ ref: z.string().min(1).max(64).describe("id
 
 const Limit = (max: number, dflt: number) => z.coerce.number().int().min(1).max(max).default(dflt);
 
+/** Liste séparée par des virgules, 100 valeurs au plus (une page). */
+const ListOf = <T extends z.ZodType<unknown, string>>(item: T) =>
+    z
+        .string()
+        .max(8_000)
+        .transform((s) => s.split(",").filter(Boolean))
+        .pipe(z.array(item).max(100))
+        .optional();
+
 export const ListLinksQuery = z.object({
+    codes: ListOf(z.string().max(64)).describe("Only these short codes, separated by commas (up to 100)"),
     limit: Limit(100, 50),
     cursor: z.string().optional(),
     status: z.enum(LinkStatus).optional(),
@@ -113,6 +125,7 @@ export const ListLinksQuery = z.object({
     q: z.string().max(200).optional(),
     folderId: z.union([z.uuid(), z.literal("none")]).optional().describe("Folder id, or none: unfiled links"),
     campaignId: z.uuid().optional().describe("Marketing campaign id"),
+    qrPlaceId: z.uuid().optional().describe("QR place id"),
 });
 
 const TimeZone = z
@@ -154,6 +167,7 @@ export const OverviewQuery = StatsQuery.extend({
     ...DimensionFilters.shape,
     area: AreaFilter,
     folderId: z.uuid().optional(),
+    qrPlaceId: z.uuid().optional(),
     campaignId: z.uuid().optional(),
     linkId: z.uuid().optional(),
 });
@@ -248,6 +262,7 @@ export const EventsQuery = z.object({
     ...DimensionFilters.shape,
     area: AreaFilter,
     linkId: z.uuid().optional(),
+    qrPlaceId: z.uuid().optional(),
     folderId: z.uuid().optional(),
     campaignId: z.uuid().optional(),
     includeBots: z.stringbool().default(true),
@@ -332,6 +347,19 @@ export const AuditQuery = PageQuery.extend({
 
 const GroupName = z.string().trim().min(1).max(100);
 
+export const QrPlaceBody = z.object({
+    name: GroupName,
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+});
+export const QrPlaceListQuery = z.object({
+    limit: Limit(100, 50),
+    cursor: z.string().optional(),
+    q: z.string().max(200).optional(),
+    ids: ListOf(z.uuid()).describe("Only these places, separated by commas (up to 100)"),
+});
+export const QrPlacePatch = QrPlaceBody.partial();
+export const AccuracyQuery = z.object({ from: IsoDate.optional(), to: IsoDate.optional() });
 export const FolderBody = z.object({ name: GroupName });
 
 export const MarketingCampaignBody = z.object({

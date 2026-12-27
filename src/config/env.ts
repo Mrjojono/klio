@@ -75,6 +75,9 @@ const EnvSchema = z.object({
     IP_STORAGE: z.enum(["full", "anonymized", "none"]).default("anonymized"),
     GEO_PROVIDER: z.enum(["maxmind", "ipapi", "none"]).default("ipapi"),
     GEOIP_DB_PATH: z.string().optional(),
+    /** Bases facultatives, combinées à la première quand le fichier existe (`bun run geo:download`). */
+    GEOIP_GEOLITE_DB_PATH: z.string().default("data/geo/geolite2-city.mmdb"),
+    GEOIP_IP2LOCATION_DB_PATH: z.string().default("data/geo/ip2location-city.mmdb"),
     /** Base ASN (GeoLite2-ASN ou DB-IP ASN Lite) : réseau d'origine, détection des scanners. */
     GEOIP_ASN_DB_PATH: z.string().optional(),
 

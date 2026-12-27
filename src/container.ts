@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { QrPlaces } from "./application/links/QrPlaces";
+import { PrismaQrPlaceRepository } from "./infrastructure/persistence/PrismaQrPlaceRepository";
 import { createHmac } from "node:crypto";
 import { BuildEvidenceReportUseCase } from "./application/anchors/EvidenceReport";
 import { PrismaClient } from "@prisma/client";
@@ -73,7 +76,7 @@ import type {
     Logger,
 } from "./domain/services";
 import { KlioRegistryClient } from "./infrastructure/blockchain/KlioRegistryClient";
-import { IpApiGeoLocator, LocalNetworkGeoLocator, MaxMindGeoLocator, NoopGeoLocator } from "./infrastructure/geo/geolocators";
+import { IpApiGeoLocator, LocalGeoLocator, LocalNetworkGeoLocator, NoopGeoLocator } from "./infrastructure/geo/geolocators";
 import { PrismaAccountRepository } from "./infrastructure/persistence/PrismaAccountRepository";
 import { PrismaAnchorRepository } from "./infrastructure/persistence/PrismaAnchorRepository";
 import { PrismaAuditRepository } from "./infrastructure/persistence/PrismaAuditRepository";
@@ -140,11 +143,17 @@ export function redisConnection(env: Env) {
         : new Redis({ host: env.REDIS_HOST, port: env.REDIS_PORT, ...options });
 }
 
+/** Base principale, puis celles que `bun run geo:download` a pu télécharger. */
+function cityBases(env: Env): string[] {
+    const extra = [env.GEOIP_GEOLITE_DB_PATH, env.GEOIP_IP2LOCATION_DB_PATH].filter((path) => existsSync(path));
+    return [...new Set([env.GEOIP_DB_PATH!, ...extra])];
+}
+
 async function createGeoLocator(env: Env, networks: () => DetectionRules["networks"]): Promise<IGeoLocator> {
     if (env.GEO_PROVIDER === "none") return new NoopGeoLocator();
     const geo =
         env.GEO_PROVIDER === "maxmind"
-            ? await MaxMindGeoLocator.open(env.GEOIP_DB_PATH!, env.GEOIP_ASN_DB_PATH, networks)
+            ? await LocalGeoLocator.open(cityBases(env), env.GEOIP_ASN_DB_PATH, networks)
             : new IpApiGeoLocator();
     // En local, les clics viennent de 127.0.0.1 : on géolocalise l'adresse publique de la machine.
     return env.NODE_ENV === "development" ? new LocalNetworkGeoLocator(geo) : geo;
@@ -230,6 +239,7 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         securityPolicies: new PrismaSecurityPolicyRepository(prisma),
         detectionRules: new PrismaDetectionRulesRepository(prisma),
         folders: new PrismaLinkFolderRepository(prisma),
+        qrPlaces: new PrismaQrPlaceRepository(prisma),
         clickSpikes: new PrismaClickSpikeRepository(prisma),
         reportSchedules: new PrismaReportScheduleRepository(prisma),
         marketingCampaigns: new PrismaMarketingCampaignRepository(prisma),
@@ -311,8 +321,8 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         passwordReset: new PasswordReset(repos.accounts, passwords, mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger),
         accounts: new Accounts(repos.accounts, passwords, auth, { adminApiKey: env.ADMIN_API_KEY, allowSignup: env.ALLOW_SIGNUP }),
         workspaces: new WorkspaceAdmin(repos.accounts, new InvitationMailer(mailer, { from: env.MAIL_FROM, consoleUrl: env.CONSOLE_URL }, logger)),
-        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains, repos.folders, audit),
-        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains, repos.folders),
+        createLink: new CreateLinkUseCase(repos.links, destinations, webhookPolicy, passwords, domains, repos.folders, audit, repos.qrPlaces),
+        updateLink: new UpdateLinkUseCase(repos.links, destinations, passwords, audit, domains, repos.folders, repos.qrPlaces),
         configureWebhook: new ConfigureWebhookUseCase(repos.links, webhookPolicy),
         resolveRedirect: new ResolveRedirectUseCase(
             repos.links,
@@ -456,6 +466,8 @@ export async function createContainer(env: Env, overrides: ContainerOverrides = 
         webhookHealth,
         workspaceWebhooks: new WorkspaceWebhooks(repos.webhookEndpoints, webhookPolicy, emitter, audit),
         reportSchedules: new ReportSchedules(repos.reportSchedules, repos.marketingCampaigns, repos.folders, repos.accounts, audit, mailer != null && Boolean(env.MAIL_FROM)),
+        geo,
+        qrPlaces: new QrPlaces(repos.qrPlaces),
         linkGroups: new LinkGroups(repos.folders, repos.marketingCampaigns, repos.links, repos.analytics),
         metrics,
         domains,

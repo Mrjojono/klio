@@ -1,3 +1,5 @@
+import type { CityRisk, GuessedPositions } from "./geo";
+import type { QrPlace, QrPlaceInput, QrPlaceWithCounts, SourceAccuracy } from "./entities/QrPlace";
 import type { ReportSchedule } from "./reports";
 import type { WebhookEndpoint } from "./entities/WebhookEndpoint";
 import type { WebhookAlertSettings, WebhookOutage } from "./webhookAlerts";
@@ -40,6 +42,8 @@ export type LinkListQuery = PageQuery & {
     /** Identifiant de dossier, ou « none » : liens non classés. */
     folderId?: string;
     campaignId?: string;
+    qrPlaceId?: string;
+    codes?: string[];
 };
 
 export interface ILinkRepository {
@@ -56,7 +60,7 @@ export interface ILinkRepository {
     delete(id: string): Promise<void>;
     list(query: LinkListQuery): Promise<Page<Link>>;
     /** Le lien est-il dans ce dossier et cette campagne ? */
-    isInGroups(id: string, groups: { folderId?: string; campaignId?: string }): Promise<boolean>;
+    isInGroups(id: string, groups: { folderId?: string; campaignId?: string; qrPlaceId?: string }): Promise<boolean>;
     /** Change le statut seulement s'il vaut `from`. Renvoie true si la transition a eu lieu. */
     transitionStatus(id: string, from: LinkStatus, to: LinkStatus): Promise<boolean>;
     findExpiredActive(now: Date, limit: number): Promise<Link[]>;
@@ -86,6 +90,8 @@ export type GeoData = {
     /** Arrondies à 0,1° par le fournisseur (`coordinates()`). */
     latitude?: number | null;
     longitude?: number | null;
+    cityRisk?: CityRisk | null;
+    geoGuesses?: GuessedPositions | null;
     timezone?: string | null;
     asn?: number | null;
     asOrg?: string | null;
@@ -359,6 +365,18 @@ export interface ILinkFolderRepository {
     rename(id: string, name: string): Promise<LinkFolder>;
     /** Les liens du dossier deviennent non classés. */
     delete(id: string): Promise<void>;
+}
+
+export interface IQrPlaceRepository {
+    list(query: PageQuery & { workspaceId: string; search?: string; ids?: string[] }): Promise<Page<QrPlaceWithCounts>>;
+    findById(id: string): Promise<QrPlace | null>;
+    /** Lève ConflictError("PLACE_NAME_TAKEN") si le nom existe déjà dans le workspace. */
+    create(workspaceId: string, input: QrPlaceInput): Promise<QrPlace>;
+    update(id: string, input: Partial<QrPlaceInput>): Promise<QrPlace>;
+    /** Les liens du lieu sont gardés. */
+    delete(id: string): Promise<void>;
+    /** Écart entre chaque base IP et le lieu réel, sur les clics humains du workspace. */
+    accuracy(workspaceId: string, range: { from: Date; to: Date }): Promise<SourceAccuracy[]>;
 }
 
 export type MarketingCampaignInput = Pick<MarketingCampaign, "name" | "description" | "startsAt" | "endsAt">;

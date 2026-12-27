@@ -13,6 +13,7 @@ export function clickView(click: ClickEvent) {
         countryCode: click.countryCode,
         city: click.city,
         region: click.region,
+        cityRisk: click.cityRisk,
         timezone: click.timezone,
         asn: click.asn,
         asOrg: click.asOrg,

@@ -22,6 +22,7 @@ const CSV_COLUMNS = [
     "countryCode",
     "city",
     "region",
+    "cityRisk",
     "timezone",
     "asn",
     "asOrg",
@@ -47,19 +48,19 @@ const CSV_COLUMNS = [
 
 
 /** Export des clics de plusieurs liens : rien qui identifie un visiteur (ni IP, ni empreinte, ni user-agent). */
-const CLICK_ROW_COLUMNS = ["clickedAt", "link", "country", "region", "city", "latitude", "longitude", "device", "browser", "os", "language", "asOrg", "network", "refererHost", "utmSource", "utmMedium", "utmCampaign", "isBot"] as const;
+const CLICK_ROW_COLUMNS = ["clickedAt", "link", "country", "region", "city", "latitude", "longitude", "device", "browser", "os", "language", "asOrg", "network", "refererHost", "utmSource", "utmMedium", "utmCampaign", "cityRisk", "isBot"] as const;
 const MAX_EXPORTED_CLICKS = 100_000;
 
 const WEEK_MS = 7 * 86_400_000;
 
 /** Période d'une requête de statistiques (7 derniers jours par défaut), validée. */
-type ScopeQuery = AnalyticsFilters & { folderId?: string; campaignId?: string; linkId?: string; area?: Area };
+type ScopeQuery = AnalyticsFilters & { folderId?: string; campaignId?: string; linkId?: string; qrPlaceId?: string; area?: Area };
 
 /** Périmètre d'une requête : toujours le workspace de l'appelant, puis dossier, campagne, lien et filtres. */
 function analyticsScope(workspaceId: string, q: ScopeQuery) {
     const filters: AnalyticsFilters = {};
     for (const d of DIMENSIONS) if (q[d] !== undefined) filters[d] = q[d];
-    return { workspaceId, folderId: q.folderId, campaignId: q.campaignId, linkId: q.linkId, filters, area: q.area };
+    return { workspaceId, folderId: q.folderId, campaignId: q.campaignId, linkId: q.linkId, qrPlaceId: q.qrPlaceId, filters, area: q.area };
 }
 
 function statsRange(q: { from?: Date; to?: Date; includeBots: boolean }) {
@@ -172,7 +173,10 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                     response: { 200: PlacesResponse },
                 },
             },
-            async (req) => c.repos.analytics.places(analyticsScope(req.principal.workspaceId, req.query), statsRange(req.query), req.query.limit),
+            async (req) => ({
+                ...(await c.repos.analytics.places(analyticsScope(req.principal.workspaceId, req.query), statsRange(req.query), req.query.limit)),
+                sources: c.geo.sources,
+            }),
         );
 
         app.get(
@@ -318,7 +322,7 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
             },
             async (req, reply) => {
                 const { link, includeBots } = req.query;
-                const { folderId, campaignId, ...scope } = analyticsScope(req.principal.workspaceId, req.query);
+                const { folderId, campaignId, qrPlaceId, ...scope } = analyticsScope(req.principal.workspaceId, req.query);
                 const linkId = link ? (await resolveLink(c.repos.links, link, req.principal)).id : scope.linkId;
 
                 reply.hijack();
@@ -334,9 +338,9 @@ export function trackingRoutes(c: Container): FastifyPluginAsyncZod {
                 const unsubscribe = await c.eventBus.subscribe(CLICKS_CHANNEL, (event) => {
                     if (!matchesLive(event, { ...scope, linkId, includeBots })) return;
                     const send = () => void (res.destroyed || res.write(`event: click\ndata: ${JSON.stringify(event)}\n\n`));
-                    if (!folderId && !campaignId) return send();
+                    if (!folderId && !campaignId && !qrPlaceId) return send();
                     c.repos.links
-                        .isInGroups(event.linkId, { folderId, campaignId })
+                        .isInGroups(event.linkId, { folderId, campaignId, qrPlaceId })
                         .then((inside) => inside && send())
                         .catch((err) => req.log.warn({ err }, "live click filter failed"));
                 });
