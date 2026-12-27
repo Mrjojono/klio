@@ -24,11 +24,12 @@ function rowToPlatform(row: StoredDetectionRow): DetectionRules {
         confusables: row.confusables,
         shorteners: row.shorteners,
         networks: { hosting: row.hostingNetworks, mobile: row.mobileNetworks },
+        passwordWords: row.passwordWords,
         scores: row.scores,
         limits: row.limits,
     });
     if (!parsed.success) throw new Error(`Invalid platform detection rules in the database: ${describeIssues(parsed.error)}`);
-    return parsed.data;
+    return { ...parsed.data, passwordWords: parsed.data.passwordWords ?? [] };
 }
 
 function rowToWorkspace(row: StoredDetectionRow | null): WorkspaceDetection {
@@ -112,12 +113,13 @@ export class DetectionRulesService {
         const parsed = PlatformDetectionSchema.safeParse(input);
         if (!parsed.success) throw new BusinessRuleError("INVALID_DETECTION_RULES", describeIssues(parsed.error));
         const before = this.current();
-        await this.repo.savePlatform(parsed.data, p.userId);
+        const next = { ...parsed.data, passwordWords: parsed.data.passwordWords ?? before.passwordWords };
+        await this.repo.savePlatform(next, p.userId);
         await this.load();
         await this.audit?.record(
             "detection.changed",
             { type: "platform", id: "platform", workspaceId: null },
-            { scope: "platform", byUserId: p.userId, ...changeSummary(before, parsed.data) },
+            { scope: "platform", byUserId: p.userId, ...changeSummary(before, next) },
             now,
         );
         return this.view(p);
@@ -157,6 +159,7 @@ function changeSummary(before: DetectionRules, after: DetectionRules) {
         phishingWords: after.phishingWords.length,
         riskySuffixes: after.riskySuffixes.length,
         shorteners: after.shorteners.length,
+        passwordWords: after.passwordWords.length,
         scoresChanged: scores,
     };
 }

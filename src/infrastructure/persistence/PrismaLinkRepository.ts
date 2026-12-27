@@ -9,18 +9,25 @@ export class PrismaLinkRepository implements ILinkRepository {
 
     async create(link: Link): Promise<Link> {
         try {
-            const row = await this.prisma.link.create({
-                data: {
-                    id: link.id,
-                    workspaceId: link.workspaceId,
-                    code: link.code,
-                    createdAt: link.createdAt,
-                    riskScore: link.riskScore,
-                    lastScanAt: link.lastScanAt,
-                    ...linkData(link),
-                },
+            return await this.prisma.$transaction(async (tx) => {
+                const row = await tx.link.create({
+                    data: {
+                        id: link.id,
+                        workspaceId: link.workspaceId,
+                        code: link.code,
+                        createdAt: link.createdAt,
+                        riskScore: link.riskScore,
+                        lastScanAt: link.lastScanAt,
+                        ...linkData(link),
+                    },
+                });
+                // Après l'insertion : si le code vient d'être libéré par une suppression simultanée, on la voit.
+                const retired = await tx.retiredCode.findUnique({ where: { code: link.code } });
+                if (retired && retired.workspaceId !== link.workspaceId) {
+                    throw new ConflictError("CODE_TAKEN", `Code "${link.code}" already exists`);
+                }
+                return toLink(row);
             });
-            return toLink(row);
         } catch (err) {
             if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
                 throw new ConflictError("CODE_TAKEN", `Code "${link.code}" already exists`);

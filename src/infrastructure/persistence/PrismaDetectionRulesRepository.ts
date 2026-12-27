@@ -24,6 +24,7 @@ export class PrismaDetectionRulesRepository implements IDetectionRulesRepository
             shorteners: rules.shorteners,
             hostingNetworks: rules.networks.hosting,
             mobileNetworks: rules.networks.mobile,
+            passwordWords: rules.passwordWords,
             confusables: rules.confusables as Prisma.InputJsonObject,
             scores: rules.scores as Prisma.InputJsonObject,
             limits: rules.limits as Prisma.InputJsonObject,

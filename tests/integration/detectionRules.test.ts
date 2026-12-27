@@ -54,6 +54,16 @@ describe.skipIf(!TEST_DB)("règles de détection en base", () => {
 
     const create = (targetUrl: string) => app.inject({ method: "POST", url: "/api/links", headers: auth, payload: { targetUrl } });
 
+    it("mots de passe courants : réglables à chaud, gardés si un ancien client ne les envoie pas", async () => {
+        const put = (payload: object) => app.inject({ method: "PUT", url: "/api/platform/detection-rules", headers: auth, payload });
+        const { passwordWords, ...older } = fixture;
+        expect((await put(older)).json().platform.passwordWords).toEqual(passwordWords);
+        expect((await put({ ...fixture, passwordWords: [...passwordWords, "baobab"] })).json().platform.passwordWords).toContain("baobab");
+        expect((await put({ ...fixture, passwordWords: ["mot 1"] })).statusCode).toBe(400);
+        expect(c.detection.current().passwordWords).toContain("baobab");
+        await put(fixture);
+    });
+
     it("la migration pose les règles communes (mêmes valeurs que la fixture des tests)", async () => {
         const res = await app.inject({ method: "GET", url, headers: auth });
         expect(res.statusCode).toBe(200);

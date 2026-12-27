@@ -769,6 +769,7 @@ export const DetectionRulesResponse = z.object({
         confusables: z.record(z.string(), z.string()),
         shorteners: z.array(z.string()),
         networks: z.object({ hosting: z.array(z.string()), mobile: z.array(z.string()) }),
+        passwordWords: z.array(z.string()),
         scores: z.record(z.string(), z.number()),
         limits: z.record(z.string(), z.number()),
         updatedAt: NullableDate,

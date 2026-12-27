@@ -109,6 +109,8 @@ model DetectionRules {
   shorteners      String[] @default([])
   hostingNetworks String[] @default([])
   mobileNetworks  String[] @default([])
+  /// Mots refusés comme base d'un mot de passe de compte (règles communes seulement).
+  passwordWords   String[] @default([])
   confusables     Json     @default("{}")
   scores          Json     @default("{}")
   limits          Json     @default("{}")
@@ -177,6 +179,13 @@ model Invitation {
 }
 
 // --- Liens ------------------------------------------------------------------------------
+
+/// Code d'un lien supprimé, réservé à son workspace (rempli par un déclencheur SQL).
+model RetiredCode {
+  code        String   @id
+  workspaceId String
+  retiredAt   DateTime @default(now())
+}
 
 model Link {
   id               String        @id @default(uuid())

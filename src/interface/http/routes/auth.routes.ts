@@ -2,7 +2,7 @@ import type { FastifyReply } from "fastify";
 import type { FastifyPluginAsyncZod } from "fastify-type-provider-zod";
 import { z } from "zod";
 import type { Identity } from "../../../application/accounts/Authenticator";
-import { MIN_PASSWORD_LENGTH } from "../../../application/accounts/Accounts";
+import { MIN_PASSWORD_LENGTH } from "../../../domain/passwordStrength";
 import { SESSION_TTL_MS, safeEqual, type SessionSubject } from "../../../application/accounts/tokens";
 import type { User } from "../../../domain/entities/Account";
 import { TooManyAttemptsError, UnauthorizedError } from "../../../domain/errors";

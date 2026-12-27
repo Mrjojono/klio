@@ -8,6 +8,8 @@ import { DEFAULT_WORKSPACE_ID, type Principal } from "../../src/domain/entities/
 import type { MailMessage } from "../../src/domain/services";
 import { ScryptPasswordHasher } from "../../src/infrastructure/security/ScryptPasswordHasher";
 import { authGuard, SESSION_COOKIE } from "../../src/interface/http/auth";
+import { PasswordPolicy } from "../../src/application/accounts/PasswordPolicy";
+import { rules } from "../helpers/rules";
 import { InMemoryAccounts, silentLogger } from "../helpers/fakes";
 
 const ADMIN_KEY = "0123456789abcdef";
@@ -21,7 +23,7 @@ function setup(opts: { adminKey?: string; allowSignup?: boolean } = {}) {
     const repo = new InMemoryAccounts();
     const sessions = new SessionTokens(SECRET, adminKey);
     const auth = new Authenticator(repo, sessions, adminKey);
-    const accounts = new Accounts(repo, passwords, auth, { adminApiKey: adminKey, allowSignup });
+    const accounts = new Accounts(repo, passwords, auth, new PasswordPolicy(() => rules.passwordWords), { adminApiKey: adminKey, allowSignup });
     const admin = new WorkspaceAdmin(repo);
     return { repo, sessions, auth, accounts, admin };
 }

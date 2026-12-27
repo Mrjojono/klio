@@ -438,6 +438,7 @@ export type StoredDetectionRow = {
     shorteners: string[];
     hostingNetworks: string[];
     mobileNetworks: string[];
+    passwordWords: string[];
     confusables: unknown;
     scores: unknown;
     limits: unknown;
@@ -471,6 +472,8 @@ export interface IAccountRepository {
     isSessionRevoked(tokenHash: string): Promise<boolean>;
     createPasswordReset(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
     /** Marque le jeton utilisé et rend son utilisateur ; null s'il est inconnu, expiré ou déjà utilisé. */
+    /** Compte d'un lien de réinitialisation encore valable, sans l'utiliser. */
+    findPasswordResetUser(tokenHash: string, at: Date): Promise<User | null>;
     consumePasswordReset(tokenHash: string, at: Date): Promise<string | null>;
 
     findWorkspace(idOrSlug: string): Promise<Workspace | null>;

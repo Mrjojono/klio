@@ -1,8 +1,8 @@
 import type { User } from "../../domain/entities/Account";
-import { BusinessRuleError, NotFoundError } from "../../domain/errors";
+import { NotFoundError } from "../../domain/errors";
 import type { IAccountRepository } from "../../domain/repositories";
 import type { IMailer, IPasswordHasher, Logger } from "../../domain/services";
-import { MIN_PASSWORD_LENGTH } from "./Accounts";
+import type { PasswordPolicy } from "./PasswordPolicy";
 import { newInvitationToken, tokenHash } from "./tokens";
 
 export const PASSWORD_RESET_TTL_MS = 30 * 60 * 1000;
@@ -15,6 +15,7 @@ export class PasswordReset {
     constructor(
         private readonly repo: IAccountRepository,
         private readonly passwords: IPasswordHasher,
+        private readonly policy: PasswordPolicy,
         private readonly mailer: IMailer | null,
         private readonly config: { from?: string; consoleUrl?: string },
         private readonly logger: Logger,
@@ -52,9 +53,10 @@ export class PasswordReset {
 
     /** Ferme aussi toutes les sessions ouvertes (sessionVersion + 1). */
     async reset(token: string, password: string, now = new Date()): Promise<User> {
-        if (password.length < MIN_PASSWORD_LENGTH) {
-            throw new BusinessRuleError("WEAK_PASSWORD", `Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
-        }
+        // Vérifié avant d'utiliser le lien : un mot de passe refusé ne le consomme pas.
+        const user = await this.repo.findPasswordResetUser(tokenHash(token), now);
+        if (!user) throw new NotFoundError("Password reset link");
+        this.policy.check(password, user);
         const userId = await this.repo.consumePasswordReset(tokenHash(token), now);
         if (!userId) throw new NotFoundError("Password reset link");
         return this.repo.updatePassword(userId, await this.passwords.hash(password));

@@ -35,6 +35,8 @@ export const PlatformDetectionSchema = z.object({
         hosting: z.array(OrgFragment).max(MAX_ITEMS),
         mobile: z.array(OrgFragment).max(MAX_ITEMS),
     }),
+    /** Absent (ancien client) : la liste en place est gardée. */
+    passwordWords: z.array(z.string().trim().toLowerCase().regex(/^[a-z]{3,63}$/, "a word of 3 letters or more, without accents or digits")).max(MAX_ITEMS).optional(),
     // Chaque indice doit avoir un poids : un oubli est refusé avec le nom de l'indice.
     scores: z.object(allScores).strict(),
     limits: z

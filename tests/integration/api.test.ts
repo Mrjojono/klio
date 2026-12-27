@@ -109,7 +109,7 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
     const post = (url: string, payload: object, headers: Record<string, string> = {}) =>
         app.inject({ method: "POST", url, headers: { "x-requested-with": "test", ...headers }, payload });
     const cookieOf = (res: { headers: Record<string, unknown> }) => String(res.headers["set-cookie"]).split(";")[0]!;
-    const setup = (email: string) => post("/api/auth/setup", { email, name: "Owner", password: "mot-de-passe-1", adminKey: ADMIN_KEY });
+    const setup = (email: string) => post("/api/auth/setup", { email, name: "Owner", password: "trois-tasses-de-the", adminKey: ADMIN_KEY });
 
     it("après la déconnexion, l'ancien cookie ne sert plus", async () => {
         const cookie = cookieOf(await setup("out@entreprise.fr"));
@@ -117,6 +117,34 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect((await list()).statusCode).toBe(200);
         await post("/api/auth/logout", {}, { cookie });
         expect((await list()).statusCode).toBe(401);
+    });
+
+    it("un premier compte ne peut pas avoir un mot de passe courant", async () => {
+        const res = await post("/api/auth/setup", { email: "a@entreprise.fr", name: "Owner", password: "password123456", adminKey: ADMIN_KEY });
+        expect(res.json().error.code).toBe("WEAK_PASSWORD");
+        expect((await setup("a@entreprise.fr")).statusCode).toBe(201);
+    });
+
+    it("le code d'un lien supprimé reste réservé à son workspace", async () => {
+        const run = crypto.randomUUID().slice(0, 8);
+        const [mine, other] = await Promise.all(["mine", "other"].map((n) => c.prisma.workspace.create({ data: { name: n, slug: `${n}-${run}` } })));
+        const add = (workspace: { id: string }, alias: string) =>
+            app.inject({ method: "POST", url: "/api/links", headers: { ...auth, "x-klio-workspace": workspace.id }, payload: { targetUrl: "https://example.com/", alias } });
+        const remove = (workspace: { id: string }, alias: string) => app.inject({ method: "DELETE", url: `/api/links/${alias}`, headers: { authorization: auth.authorization, "x-klio-workspace": workspace.id } });
+        const alias = `promo-${run}`;
+
+        expect((await add(mine!, alias)).statusCode).toBe(201);
+        expect((await remove(mine!, alias)).statusCode).toBe(204);
+        const taken = await add(other!, alias);
+        expect([taken.statusCode, taken.json().error.code]).toEqual([409, "ALIAS_TAKEN"]);
+        // Rien n'est resté de l'essai refusé ; l'ancien propriétaire peut le reprendre.
+        expect((await app.inject({ method: "GET", url: `/${alias}` })).statusCode).toBe(404);
+        expect((await add(mine!, alias)).statusCode).toBe(201);
+
+        // Le workspace disparaît avec ses liens : le code n'est rendu à personne.
+        await c.prisma.workspace.delete({ where: { id: mine!.id } });
+        expect((await add(other!, alias)).statusCode).toBe(409);
+        expect((await add(other!, `free-${run}`)).statusCode).toBe(201);
     });
 
     it("mot de passe oublié : un lien à usage unique, sans révéler quels comptes existent", async () => {
@@ -128,6 +156,11 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         expect(sent.map((m) => m.to)).toEqual(["oubli@entreprise.fr"]);
         const token = new URL(/https:\/\/console\.example\.com\/reset\S+/.exec(sent[0]!.text!)![0]).searchParams.get("token")!;
 
+        // Refusé : le lien reste utilisable.
+        for (const password of ["password123456", "oubli-2026!!"]) {
+            const weak = await post("/api/auth/password/reset", { token, password });
+            expect(weak.json().error.code).toBe("WEAK_PASSWORD");
+        }
         const reset = () => post("/api/auth/password/reset", { token, password: "nouveau-mot-de-passe" });
         expect((await reset()).statusCode).toBe(200);
         expect((await reset()).statusCode).toBe(404);
@@ -162,9 +195,9 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         await c.redis.del(`klio:login-failures:${c.ipPrivacy.hash("198.51.100.7")}`);
         const login = (password: string) =>
             limited.inject({ method: "POST", url: "/api/auth/login", remoteAddress: "198.51.100.7", payload: { email: "limite@entreprise.fr", password } });
-        for (let i = 0; i < 12; i++) expect((await login("mot-de-passe-1")).statusCode).toBe(200);
+        for (let i = 0; i < 12; i++) expect((await login("trois-tasses-de-the")).statusCode).toBe(200);
         for (let i = 0; i < 10; i++) expect((await login("faux-mot-de-passe")).statusCode).toBe(401);
-        expect((await login("mot-de-passe-1")).statusCode).toBe(429);
+        expect((await login("trois-tasses-de-the")).statusCode).toBe(429);
     });
 
     it("ne dépasse jamais maxClicks, même avec 30 clics simultanés", async () => {
