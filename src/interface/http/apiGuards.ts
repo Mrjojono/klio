@@ -40,8 +40,15 @@ export function workspaceQuota(redis: Redis, perMinute: number) {
         if (!p || p.superAdmin || perMinute <= 0) return;
         const window = Math.floor(Date.now() / 60_000);
         const key = `klio:quota:${p.workspaceId}:${window}`;
-        const used = await redis.incr(key);
-        if (used === 1) await redis.expire(key, 70);
+        let used: number;
+        try {
+            used = await redis.incr(key);
+            if (used === 1) await redis.expire(key, 70);
+        } catch (err) {
+            // Un quota n'est pas une protection : Redis en panne ne doit pas fermer l'API.
+            req.log.error({ err }, "workspace quota not counted");
+            return;
+        }
         reply.header("x-ratelimit-limit", perMinute);
         reply.header("x-ratelimit-remaining", Math.max(0, perMinute - used));
         if (used > perMinute) {

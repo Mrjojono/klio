@@ -25,9 +25,9 @@ const SignupBody = z.object({ email: Email, name: Name, password: Password, work
 const AcceptBody = z.object({ token: z.string().min(20).max(200), name: Name.optional(), password: z.string().min(1).max(200) });
 const PasswordBody = z.object({ currentPassword: z.string().min(1).max(200), newPassword: Password });
 
-const authLimit = { rateLimit: { max: 10, timeWindow: "15 minutes" } };
+const authLimit = { rateLimit: { max: 10, timeWindow: "15 minutes", skipOnError: false } };
 /** Connexion : seuls les échecs comptent (10 par quart d'heure et par IP) ; plafond large en plus. */
-const loginLimit = { rateLimit: { max: 100, timeWindow: "15 minutes" } };
+const loginLimit = { rateLimit: { max: 100, timeWindow: "15 minutes", skipOnError: false } };
 const MAX_FAILED_LOGINS = 10;
 const FAILED_LOGIN_WINDOW_S = 15 * 60;
 const ForgotBody = z.object({ email: Email });

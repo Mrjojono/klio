@@ -83,6 +83,19 @@ const ROUTES: { [K in JobName]: Route } = {
     },
 };
 
+/**
+ * Valeurs par défaut de chaque file. Elles couvrent surtout les tâches planifiées, qui ne
+ * passent pas par ROUTES : sans elles, BullMQ garde chaque exécution pour toujours et finit
+ * par remplir Redis (panne du 2026-12-27, 25 Mo atteints en douze jours).
+ */
+const QUEUE_DEFAULTS = {
+    defaultJobOptions: { removeOnComplete: true, removeOnFail: 100 } satisfies JobsOptions,
+    streams: { events: { maxLen: 1_000 } },
+};
+
+/** Un échec reste consultable une semaine. */
+const FAILED_KEPT_MS = 7 * 24 * 3_600_000;
+
 export class BullMQJobQueue implements IJobQueue {
     private readonly queues = new Map<QueueName, Queue>();
 
@@ -91,7 +104,7 @@ export class BullMQJobQueue implements IJobQueue {
     queue(name: QueueName): Queue {
         let q = this.queues.get(name);
         if (!q) {
-            q = new Queue(name, { connection: this.connection });
+            q = new Queue(name, { connection: this.connection, ...QUEUE_DEFAULTS });
             this.queues.set(name, q);
         }
         return q;
@@ -100,6 +113,25 @@ export class BullMQJobQueue implements IJobQueue {
     async enqueue<K extends JobName>(name: K, payload: JobMap[K]): Promise<void> {
         const route = ROUTES[name];
         await this.queue(route.queue).add(name, payload, route.options(payload as never));
+    }
+
+    /**
+     * Efface l'historique des tâches terminées ; les tâches en attente ne sont pas touchées.
+     * L'ordre compte sur un Redis plein, qui refuse toute écriture tant que rien n'est libéré :
+     * raccourcir les journaux, puis supprimer les tâches réussies, puis les vieux échecs. Une
+     * file vide est sautée, car BullMQ écrit un événement même sans rien supprimer.
+     */
+    async reclaim(): Promise<number> {
+        const queues = Object.values(QUEUES).map((name) => this.queue(name));
+        let removed = 0;
+        for (const q of queues) await q.trimEvents(QUEUE_DEFAULTS.streams.events.maxLen);
+        for (const q of queues) {
+            if (await q.getCompletedCount()) removed += (await q.clean(0, 0, "completed")).length;
+        }
+        for (const q of queues) {
+            if (await q.getFailedCount()) removed += (await q.clean(FAILED_KEPT_MS, 0, "failed")).length;
+        }
+        return removed;
     }
 
     async close(): Promise<void> {
