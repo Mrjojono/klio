@@ -4,6 +4,7 @@ import {
     type AnalyticsRange,
     type AnalyticsScope,
     type AnalyticsSummary,
+    type ClickRow,
     type BreakdownRow,
     type ConversionRow,
     type ClickPlaces,
@@ -55,7 +56,7 @@ const utcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(
  * - les clics bruts (ClickEvent) pour les périodes courtes, exacts à la seconde ;
  * - les agrégats quotidiens (ClickDaily, ClickDailyDimension) au-delà de `rollupAfterDays`,
  *   pour que les longues périodes restent rapides quel que soit le volume de clics.
- * Un filtre par dimension impose les clics bruts : les agrégats ne croisent pas les dimensions.
+ * Un filtre par dimension ou une zone de carte impose les clics bruts : les agrégats ne croisent pas les dimensions.
  */
 export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     constructor(
@@ -66,6 +67,7 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
     /** Les longues périodes, au jour près, se lisent dans les agrégats. */
     private useRollups(scope: AnalyticsScope, range: AnalyticsRange, interval?: Interval): boolean {
         if (scope.filters && Object.values(scope.filters).some((v) => v !== undefined)) return false;
+        if (scope.area) return false;
         if (interval === "hour") return false;
         return range.to.getTime() - range.from.getTime() > this.rollupAfterDays * DAY_MS;
     }
@@ -89,10 +91,15 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
 
     /** Filtres par dimension, sur ClickEvent. */
     private filters(scope: AnalyticsScope, alias = ""): Prisma.Sql[] {
-        return DIMENSIONS.flatMap((d) => {
+        const col = (name: string) => Prisma.raw(`${alias ? `${alias}.` : ""}"${name}"`);
+        const area = scope.area
+            ? [Prisma.sql`point(${col("longitude")}, ${col("latitude")}) <@ ${`(${scope.area.map(([lng, lat]) => `(${lng},${lat})`).join(",")})`}::polygon`]
+            : [];
+        const dimensions = DIMENSIONS.flatMap((d) => {
             const value = scope.filters?.[d];
             return value === undefined ? [] : [Prisma.sql`COALESCE(${Prisma.raw(`${alias ? `${alias}.` : ""}"${COLUMNS[d]}"`)}, 'unknown') = ${value}`];
         });
+        return [...dimensions, ...area];
     }
 
     /**
@@ -299,6 +306,17 @@ export class PrismaClickAnalytics implements IClickAnalytics, IClickRollups {
             unlocated,
             hasMore: known.length > limit,
         };
+    }
+
+    async clickRows(scope: AnalyticsScope, range: AnalyticsRange, limit: number, after?: Pick<ClickRow, "id" | "clickedAt">): Promise<ClickRow[]> {
+        const next = after ? Prisma.sql`AND (c."clickedAt", c."id") < (${after.clickedAt}, ${after.id})` : Prisma.empty;
+        return this.prisma.$queryRaw<ClickRow[]>`
+            SELECT c."id", c."clickedAt", l."code" AS link, c."country", c."region", c."city", c."latitude", c."longitude",
+                   c."device", c."browser", c."os", c."language", c."asOrg", c."network", c."refererHost",
+                   c."utmSource", c."utmMedium", c."utmCampaign", c."isBot"
+            FROM "ClickEvent" c JOIN "Link" l ON l."id" = c."linkId"
+            WHERE ${this.events(scope, range, "c")} ${next}
+            ORDER BY c."clickedAt" DESC, c."id" DESC LIMIT ${limit}`;
     }
 
     async conversions(scope: AnalyticsScope, range: AnalyticsRange): Promise<ConversionTotals[]> {

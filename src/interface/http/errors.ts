@@ -2,6 +2,7 @@ import type { FastifyError, FastifyInstance } from "fastify";
 import { hasZodFastifySchemaValidationErrors } from "fastify-type-provider-zod";
 import {
     BusinessRuleError,
+    TooManyAttemptsError,
     ConflictError,
     DomainError,
     LinkUnavailableError,
@@ -16,6 +17,7 @@ export function errorBody(code: string, message: string, details?: unknown) {
 }
 
 function statusOf(err: DomainError): number {
+    if (err instanceof TooManyAttemptsError) return 429;
     if (err instanceof NotFoundError) return 404;
     if (err instanceof UnauthorizedError) return 401;
     if (err instanceof ForbiddenError) return 403;

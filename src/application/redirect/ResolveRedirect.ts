@@ -31,6 +31,8 @@ export type RedirectInput = {
     password?: string;
     /** Jeton d'acquittement d'un avertissement de sécurité. */
     ack?: string;
+    /** Le visiteur a validé la page « Continuer » (lien à clics limités, ouvert depuis un centre de données). */
+    confirmed?: boolean;
     /** Domaine personnalisé par lequel la requête arrive (ADR-008) ; absent : hôte principal. */
     viaDomain?: string | null;
     /** Première langue de l'en-tête Accept-Language, déjà validée. */
@@ -56,7 +58,8 @@ function edgeGeo(code: string | null | undefined): GeoData | null {
 export type RedirectOutcome =
     | { kind: "redirect"; url: string; clickId: string }
     | { kind: "password"; link: Link; invalid: boolean }
-    | { kind: "preview"; link: Link; url: string }
+    | { kind: "preview"; link: Link; url: string | null }
+    | { kind: "confirm"; link: Link }
     /** Destination à risque : page d'avertissement, le visiteur peut continuer avec `ack`. */
     | { kind: "warning"; link: Link; url: string; scan: UrlScan; ack: string };
 
@@ -109,24 +112,16 @@ export class ResolveRedirectUseCase {
         // Un clic depuis un centre de données vient d'un scanner (Safe Links, Proofpoint…) : traité comme robot.
         const ua = geo?.network === "hosting" ? { ...parsed, isBot: true } : parsed;
 
-        // Les robots d'aperçu (Slack, WhatsApp, X…) reçoivent la carte personnalisée
-        // et ne consomment pas de clic.
-        if (ua.isBot && link.hasPreview) {
-            const clickId = randomUUID();
-            await this.clicks.create(this.buildClick(clickId, link, input, ua, geo, null, "preview", now));
-            await this.enqueueProcessing(clickId, input.ip);
-            return { kind: "preview", link, url: link.targetUrl };
-        }
-
         const destination = resolveDestination(link.targetUrl, link.routing, {
             countryCode: geo?.countryCode ?? null,
             device: ua.device,
             os: ua.osKey,
         });
 
-        // Vérification de la destination au moment du clic (humains seulement).
+        // La destination est vérifiée pour tout le monde, robots compris : un visiteur peut se
+        // faire passer pour un robot, ou passer par un VPN classé « centre de données ».
         let bypassed: UrlScan | null = null;
-        const policy = ua.isBot || !this.protection ? null : await this.policyFor(link);
+        const policy = !this.protection ? null : await this.policyFor(link);
         if (this.protection && policy && policy.mode !== "OFF") {
             const raw = await this.protection.assess(destination.url, "click", true);
             const scan = raw && this.policies && isEffective(policy) ? this.policies.adjust(raw, policy) : raw;
@@ -139,7 +134,7 @@ export class ResolveRedirectUseCase {
             };
             if (policy.mode === "MONITOR") {
                 // Journal seulement : le visiteur passe, l'équipe voit ce qui aurait été arrêté.
-                if (scan && scan.verdict !== "ALLOW") await this.protection.record(ctx, destination.url, "MONITORED", scan);
+                if (!ua.isBot && scan && scan.verdict !== "ALLOW") await this.protection.record(ctx, destination.url, "MONITORED", scan);
             } else if (scan?.verdict === "BLOCK") {
                 await this.protection.record(ctx, destination.url, "BLOCKED", scan);
                 await this.lifecycle
@@ -149,7 +144,7 @@ export class ResolveRedirectUseCase {
             } else if (scan?.verdict === "WARN") {
                 const scope = `link:${link.code}`;
                 if (!this.protection.verifyAck(scope, input.ack, now)) {
-                    await this.protection.record(ctx, destination.url, "WARNED", scan);
+                    if (!ua.isBot) await this.protection.record(ctx, destination.url, "WARNED", scan);
                     return { kind: "warning", link, url: destination.url, scan, ack: this.protection.ackToken(scope, now) };
                 }
                 bypassed = scan;
@@ -157,11 +152,27 @@ export class ResolveRedirectUseCase {
             }
         }
 
+        const limited = link.maxClicks != null;
+        // Les robots déclarés (Slack, WhatsApp, curl…) reçoivent une carte et ne consomment pas de
+        // clic. Pour un lien à clics limités, la carte ne donne jamais la destination.
+        if (parsed.isBot && (link.hasPreview || limited)) {
+            const clickId = randomUUID();
+            await this.clicks.create(this.buildClick(clickId, link, input, ua, geo, null, "preview", now));
+            await this.enqueueProcessing(clickId, input.ip);
+            return { kind: "preview", link, url: limited ? null : link.targetUrl };
+        }
+        // Depuis un centre de données avec un navigateur ordinaire : scanner de messagerie ou
+        // personne derrière un VPN. Seule la seconde valide la page ; son clic est alors compté.
+        const confirmed = input.confirmed === true || input.password !== undefined;
+        if (limited && ua.isBot && !confirmed) return { kind: "confirm", link };
+        // Un clic validé par une personne compte dans la limite, quel que soit son réseau.
+        const counted = !ua.isBot || (limited && confirmed);
+
         const clickId = randomUUID();
         const click = this.buildClick(clickId, link, input, ua, geo, destination.url, destination.variant, now);
         if (bypassed) this.logger.info({ clickId, scanId: bypassed.id }, "risky destination opened after warning");
 
-        if (ua.isBot) {
+        if (!counted) {
             // Tracé, mais hors compteur : un robot ne doit pas épuiser maxClicks.
             await this.clicks.create(click);
         } else {

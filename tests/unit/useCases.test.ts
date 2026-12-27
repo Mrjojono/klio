@@ -221,6 +221,14 @@ describe("ResolveRedirectUseCase", () => {
         expect((await uc.execute(input("facebookexternalhit/1.1"))).kind).toBe("preview");
     });
 
+    it("un robot ne reçoit jamais la destination d'un lien à clics limités", async () => {
+        const { uc, input, links, link } = redirectSetup({ maxClicks: 1 });
+        for (const ua of ["curl/8.0", "facebookexternalhit/1.1"]) {
+            expect(await uc.execute(input(ua))).toMatchObject({ kind: "preview", url: null });
+        }
+        expect((await links.findById(link.id))!.clickCount).toBe(0);
+    });
+
     it("désactive le lien au dernier clic autorisé et émet link.disabled", async () => {
         const { uc, input, links, link, webhooks } = redirectSetup({
             maxClicks: 1,
@@ -266,9 +274,14 @@ describe("ResolveRedirectUseCase", () => {
             lookup: async () => null,
         };
         const { uc, input, clicks, links, link } = redirectSetup({ maxClicks: 1 }, hosting);
-        await uc.execute(input(DESKTOP));
-        expect(clicks.clicks[0]).toMatchObject({ isBot: true, asn: 8075, network: "hosting" });
+        // Le scanner voit une page à valider, sans destination, et ne consomme rien.
+        expect((await uc.execute(input(DESKTOP))).kind).toBe("confirm");
         expect((await links.findById(link.id))!.clickCount).toBe(0);
+        // La personne derrière un VPN valide : son clic est compté, et la limite s'applique.
+        expect((await uc.execute(input(DESKTOP, { confirmed: true }))).kind).toBe("redirect");
+        expect(clicks.clicks[0]).toMatchObject({ isBot: true, asn: 8075, network: "hosting" });
+        expect((await links.findById(link.id))!.clickCount).toBe(1);
+        await expect(uc.execute(input(DESKTOP, { confirmed: true }))).rejects.toBeInstanceOf(LinkUnavailableError);
     });
 
     it("protège par mot de passe", async () => {

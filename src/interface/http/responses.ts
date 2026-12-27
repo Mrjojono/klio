@@ -47,11 +47,14 @@ export const SessionResponse = z.object({
     /** Le premier compte exige ADMIN_API_KEY. */
     setupNeedsAdminKey: z.boolean(),
     signupEnabled: z.boolean(),
+    /** L'envoi d'e-mails est configuré : « mot de passe oublié » fonctionne. */
+    passwordResetEnabled: z.boolean(),
     method: z.enum(["user", "admin", "apiKey", "open"]).nullable(),
     user: UserResponse.nullable(),
     superAdmin: z.boolean(),
     workspaces: z.array(WorkspaceResponse),
 });
+export const ForgotResponse = z.object({ accepted: z.literal(true) });
 export const LoginResponse = z.object({
     authenticated: z.literal(true),
     expiresAt: NullableDate,

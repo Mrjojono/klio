@@ -8,9 +8,12 @@ import { reasonsOf } from "../../../application/security/ClickProtection";
 import { LinkUnavailableError, NotFoundError, UrlBlockedError } from "../../../domain/errors";
 import {
     blockedPage,
+    confirmPage,
     notFoundPage,
     passwordPage,
     previewPage,
+    reportLink,
+    reportPage,
     trainingPage,
     unavailablePage,
     verifyPage,
@@ -61,6 +64,16 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
         typeof headers["user-agent"] === "string" ? headers["user-agent"] : "unknown";
 
     return async (app) => {
+        // Pages servies aux visiteurs : ni script, ni ressource externe (hors image d'aperçu), ni cadre.
+        app.addHook("onSend", async (req, reply, payload) => {
+            if (req.routeOptions.url === "/dashboard") return payload;
+            if (!String(reply.getHeader("content-type") ?? "").startsWith("text/html")) return payload;
+            reply
+                .header("content-security-policy", "default-src 'none'; style-src 'unsafe-inline'; img-src https: data:; base-uri 'none'; frame-ancestors 'none'")
+                .header("x-frame-options", "DENY")
+                .header("referrer-policy", "strict-origin-when-cross-origin");
+            return payload;
+        });
         app.get("/health", { schema: { tags: ["system"] } }, async (_req, reply) => {
             const [db, redis] = await Promise.all([
                 c.prisma.$queryRaw`SELECT 1`.then(() => true, () => false),
@@ -138,6 +151,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
             req: { params: { code: string }; query: unknown; ip: string; hostname: string; headers: Record<string, unknown> },
             reply: import("fastify").FastifyReply,
             password?: string,
+            confirmed = false,
         ) => {
             const code = req.params.code;
             const { [ACK_PARAM]: ack, ...query } = stringQuery(req.query);
@@ -150,6 +164,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                     query,
                     password,
                     ack,
+                    confirmed,
                     language: languageOf(req.headers),
                     edgeCountryCode: c.env.trustProxy ? edgeCountryOf(req.headers) : null,
                     viaDomain: (await c.domains.match(req.hostname))?.hostname ?? null,
@@ -158,19 +173,23 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                 switch (outcome.kind) {
                     case "redirect":
                         // 303 après un formulaire, pour que le navigateur suive en GET.
-                        return reply.redirect(outcome.url, password !== undefined ? 303 : 302);
+                        return reply.redirect(outcome.url, password !== undefined || confirmed ? 303 : 302);
                     case "password":
                         return reply
                             .code(outcome.invalid ? 401 : 200)
                             .type("text/html; charset=utf-8")
                             .send(passwordPage(code, outcome.invalid));
                     case "preview":
-                        return reply.type("text/html; charset=utf-8").send(previewPage(outcome.link, shortUrlOf(outcome.link, base)));
+                        return reply.type("text/html; charset=utf-8").send(previewPage(outcome.link, shortUrlOf(outcome.link, base), outcome.url));
+                    case "confirm": {
+                        const params = new URLSearchParams({ ...query, ...(ack ? { [ACK_PARAM]: ack } : {}) }).toString();
+                        return reply.type(html).send(confirmPage(`/${encodeURIComponent(code)}${params ? `?${params}` : ""}`, code));
+                    }
                     case "warning": {
                         const params = new URLSearchParams({ ...query, [ACK_PARAM]: outcome.ack });
                         return reply
                             .type(html)
-                            .send(warningPage(outcome.url, reasonsOf(outcome.scan), `/${encodeURIComponent(code)}?${params}`));
+                            .send(warningPage(outcome.url, reasonsOf(outcome.scan), `/${encodeURIComponent(code)}?${params}`, reportLink(code)));
                     }
                 }
             } catch (err) {
@@ -178,7 +197,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                     return reply.code(404).type("text/html; charset=utf-8").send(notFoundPage());
                 }
                 if (err instanceof UrlBlockedError) {
-                    return reply.code(403).type(html).send(blockedPage(err.reasons));
+                    return reply.code(403).type(html).send(blockedPage(err.reasons, reportLink(code)));
                 }
                 if (err instanceof LinkUnavailableError) {
                     return reply
@@ -242,6 +261,11 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
 
         // --- Signalement d'abus ------------------------------------------------------------
 
+        app.get("/:code/report", { schema: { hide: true, params: CodeParams } }, async (req, reply) => {
+            if (!(await c.repos.links.findByCode(req.params.code))) return reply.code(404).type(html).send(notFoundPage());
+            return reply.type(html).send(reportPage(req.params.code, AbuseReportBody.shape.reason.options, false));
+        });
+
         app.post(
             "/:code/report",
             {
@@ -259,6 +283,10 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                     ...req.body,
                     ipHash: c.ipPrivacy.hash(req.ip),
                 });
+                // Formulaire de la page de signalement : on répond par une page.
+                if (req.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")) {
+                    return reply.type(html).send(reportPage(req.params.code, [], true));
+                }
                 return reply.code(result.created ? 202 : 200).send({ received: true, id: result.report.id });
             },
         );
@@ -273,11 +301,11 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                 schema: {
                     hide: true,
                     params: CodeParams,
-                    body: z.object({ password: z.string().max(128) }),
+                    body: z.object({ password: z.string().max(128).optional(), confirm: z.literal("1").optional() }),
                 },
                 config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
             },
-            (req, reply) => redirect(req, reply, req.body.password),
+            (req, reply) => redirect(req, reply, req.body.password, req.body.confirm === "1"),
         );
     };
 }

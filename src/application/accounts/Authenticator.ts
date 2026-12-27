@@ -7,7 +7,7 @@ import {
 } from "../../domain/entities/Account";
 import { ForbiddenError, NotFoundError, UnauthorizedError } from "../../domain/errors";
 import type { IAccountRepository } from "../../domain/repositories";
-import { API_KEY_PREFIX, safeEqual, tokenHash, type SessionTokens } from "./tokens";
+import { API_KEY_PREFIX, SESSION_TTL_MS, safeEqual, tokenHash, type SessionTokens } from "./tokens";
 
 /** Qui appelle, avant le choix du workspace. */
 export type Identity =
@@ -59,6 +59,12 @@ export class Authenticator {
         }
         if (await this.isOpen()) return { kind: "open", superAdmin: true };
         throw new UnauthorizedError();
+    }
+
+    /** Déconnexion : le jeton ne sert plus, même conservé ailleurs. */
+    async closeSession(token: string): Promise<void> {
+        if (!this.sessions.verify(token)) return;
+        await this.accounts.revokeSession(tokenHash(token), new Date(Date.now() + SESSION_TTL_MS));
     }
 
     /** Comme identify, mais null au lieu d'une erreur (statut de session). */
@@ -139,7 +145,7 @@ export class Authenticator {
 
     private async fromSession(token: string): Promise<Identity | null> {
         const subject = this.sessions.verify(token);
-        if (!subject) return null;
+        if (!subject || (await this.accounts.isSessionRevoked(tokenHash(token)))) return null;
         if (subject.kind === "admin") return this.adminApiKey ? { kind: "admin", superAdmin: true } : null;
         const user = await this.accounts.findUserById(subject.userId);
         if (!user || user.sessionVersion !== subject.version) return null;

@@ -549,10 +549,10 @@ describe("protection au clic des liens courts", () => {
         expect(await t.uc.execute({ ...t.input, ack: "faux.jeton" })).toMatchObject({ kind: "warning" });
     });
 
-    it("les robots ne sont pas analysés", async () => {
+    it("un robot, ou qui se présente comme tel, n'atteint pas une destination bloquée", async () => {
         const t = setup({ "https://dest.example": ["BLOCK", 100] });
-        const outcome = await t.uc.execute({ ...t.input, userAgent: "Googlebot/2.1 (+http://www.google.com/bot.html)" });
-        expect(outcome.kind).toBe("redirect");
+        const robot = { ...t.input, userAgent: "Googlebot/2.1 (+http://www.google.com/bot.html)" };
+        await expect(t.uc.execute(robot)).rejects.toBeInstanceOf(UrlBlockedError);
     });
 });
 

@@ -16,6 +16,8 @@ const STYLE = `
 *{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--fg);display:grid;place-items:center;min-height:100vh;padding:24px}
 main{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:32px;max-width:720px;width:100%}
 h1{font-size:1.4rem;margin:0 0 8px}p{color:var(--muted);margin:0 0 16px}
+select,textarea{font:inherit;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit}
+.report{margin:24px 0 0;font-size:13px}
 input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:8px;width:100%;background:transparent;color:inherit}
 button{font:inherit;padding:10px 16px;border:0;border-radius:8px;background:var(--accent);color:#fff;cursor:pointer;margin-top:12px}
 .err{color:#d9480f}code{font:13px ui-monospace,monospace;word-break:break-all}
@@ -55,9 +57,35 @@ ${invalid ? '<p class="err" role="alert">Incorrect password.</p>' : ""}
     );
 }
 
+/** Lien discret vers la page de signalement d'abus. */
+export function reportLink(code: string): string {
+    return `<p class="report"><a href="/${encodeURIComponent(code)}/report">Report this link</a></p>`;
+}
+
+/** Lien à clics limités ouvert depuis un centre de données : la personne confirme. */
+export function confirmPage(action: string, code: string): string {
+    return page(
+        "Continue to the link",
+        `<h1>Continue to the link</h1><p>This link can only be opened a limited number of times. Continue to use one.</p>
+<form method="post" action="${escapeHtml(action)}"><input type="hidden" name="confirm" value="1">
+<button type="submit">Continue</button></form>${reportLink(code)}`,
+    );
+}
+
+export function reportPage(code: string, reasons: readonly string[], sent: boolean): string {
+    const body = sent
+        ? "<h1>Report received</h1><p>Thank you. The owner of this service will review the link.</p>"
+        : `<h1>Report this link</h1><p>Tell us what is wrong with <code>/${escapeHtml(code)}</code>.</p>
+<form method="post" action="/${encodeURIComponent(code)}/report">
+<p><label for="reason">Reason</label><br><select id="reason" name="reason">${reasons.map((r) => `<option value="${r}">${r[0]!.toUpperCase()}${r.slice(1)}</option>`).join("")}</select></p>
+<p><label for="details">Details (optional)</label><br><textarea id="details" name="details" rows="4" maxlength="1000"></textarea></p>
+<button type="submit">Send report</button></form>`;
+    return page("Report a link", body);
+}
+
 /** Carte d'aperçu pour les robots des réseaux sociaux (Open Graph / Twitter). */
-export function previewPage(link: Link, shortUrl: string): string {
-    const title = link.title ?? link.targetUrl;
+export function previewPage(link: Link, shortUrl: string, destination: string | null): string {
+    const title = link.title ?? destination ?? "Shared link";
     const meta = [
         ["og:type", "website"],
         ["og:url", shortUrl],
@@ -75,7 +103,7 @@ export function previewPage(link: Link, shortUrl: string): string {
     return page(
         title,
         `<h1>${escapeHtml(title)}</h1><p>${escapeHtml(link.description ?? "")}</p>
-<p><a href="${escapeHtml(link.targetUrl)}">${escapeHtml(link.targetUrl)}</a></p>`,
+${destination ? `<p><a href="${escapeHtml(destination)}">${escapeHtml(destination)}</a></p>` : ""}${reportLink(link.code)}`,
         meta + `<meta name="description" content="${escapeHtml(link.description ?? "")}">`,
     );
 }
@@ -192,7 +220,7 @@ ${chain ? `<span class="pill">${ANCHOR} Anchored on ${escapeHtml(chain)}</span>`
 <div class="card box" style="flex:1 1 420px"><h2 style="font-size:18px;font-weight:600">Verify it yourself</h2>
 <p>Download the proofs, then call <code>verifyLeaf(root, leaf, proof)</code> on the contract, or send them to <code>POST /verify</code>.</p>
 <a class="btn" href="/verify/${code}/report.json" download>${DOWNLOAD} Download proofs (JSON)</a></div>
-<div class="card box" style="flex:1 1 300px;font-size:14px;gap:10px"><span class="label">Registry</span>${
+<div class="card box" style="flex:1 1 300px;font-size:14px;gap:10px"><span class="label">Registry</span><a href="/${code}/report">Report this link</a>${
         report.registry
             ? `<span>Network: ${escapeHtml(chain)}</span><span class="addr mono">${escapeHtml(report.registry.contractAddress)}</span><span style="color:var(--muted);line-height:1.5">Only the Klio server can anchor; anyone can verify.</span>`
             : `<span style="color:var(--muted);line-height:1.5">On-chain anchoring is not configured. Merkle roots are computed and timestamped in Klio's database only.</span>`
@@ -205,7 +233,7 @@ ${chain ? `<span class="pill">${ANCHOR} Anchored on ${escapeHtml(chain)}</span>`
 
 // --- Sécurité (pages minimales, à remplacer par le front Svelte) ---------------------
 
-export function warningPage(url: string, reasons: string[], continueUrl: string): string {
+export function warningPage(url: string, reasons: string[], continueUrl: string, footer = ""): string {
     const items = reasons.slice(0, 6).map((r) => `<li>${escapeHtml(r)}</li>`).join("");
     return page(
         "Warning: suspicious link",
@@ -213,16 +241,16 @@ export function warningPage(url: string, reasons: string[], continueUrl: string)
 <p>You are about to be sent to:</p><p><code>${escapeHtml(url)}</code></p>
 ${items ? `<ul>${items}</ul>` : ""}
 <p>Do not enter any password or payment details unless you are sure about this site.</p>
-<p><a href="${escapeHtml(continueUrl)}" rel="noreferrer">Continue anyway</a></p>`,
+<p><a href="${escapeHtml(continueUrl)}" rel="noreferrer">Continue anyway</a></p>${footer}`,
     );
 }
 
-export function blockedPage(reasons: string[]): string {
+export function blockedPage(reasons: string[], footer = ""): string {
     const items = reasons.slice(0, 6).map((r) => `<li>${escapeHtml(r)}</li>`).join("");
     return page(
         "Link blocked",
         `<h1>Link blocked</h1><p>This link leads to a site considered dangerous (phishing or malware).</p>
-${items ? `<ul>${items}</ul>` : ""}<p>If you think this is a mistake, contact your security team.</p>`,
+${items ? `<ul>${items}</ul>` : ""}<p>If you think this is a mistake, contact your security team.</p>${footer}`,
     );
 }
 

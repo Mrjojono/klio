@@ -292,6 +292,41 @@ describe.skipIf(!TEST_DB)("dossiers, campagnes, historique, export, longues pér
         expect(long).toEqual(expected);
     });
 
+    it("zone de carte : chiffres, export et refus d'une zone invalide", async () => {
+        const link = (await post("/api/links", { targetUrl: "https://example.com/z", alias: `zone-${run}` })).json();
+        const other = (await post("/api/links", { targetUrl: "https://example.com/z2", alias: `zone2-${run}` })).json();
+        const at = new Date(Date.now() - 2 * DAY);
+        const add = (linkId: string, n: number, extra: object) =>
+            c.prisma.clickEvent.createMany({ data: Array.from({ length: n }, () => ({ linkId, userAgent: "agent-secret", ip: "203.0.113.9", asOrg: `zone-${run}`, clickedAt: at, ...extra })) });
+        await add(link.id, 1_200, { country: "Togo", countryCode: "TG", city: "Lomé", latitude: 6.1, longitude: 1.2, device: "mobile" });
+        await add(other.id, 2, { country: "Ghana", countryCode: "GH", city: "Accra", latitude: 5.6, longitude: -0.2, device: "desktop" });
+        await add(link.id, 3, { country: "France", countryCode: "FR", city: "Paris", latitude: 48.9, longitude: 2.4 });
+        await add(link.id, 4, { country: "Togo", countryCode: "TG" });
+        // Les autres tests de ce fichier ont aussi des clics à Lomé.
+        const mine = `asOrg=zone-${run}`;
+        const gulf = `${mine}&area=-1,5;2,5;2,7;-1,7`;
+        const only = `linkId=${other.id}`;
+
+        const zone = (await get(`/api/overview?${gulf}`)).json();
+        expect(zone.breakdowns.country).toEqual([{ value: "Togo", clicks: 1_200 }, { value: "Ghana", clicks: 2 }]);
+        expect(zone.topLinks.map((l: { code: string }) => l.code)).toEqual([link.code, other.code]);
+        const old = new Date(Date.now() - 90 * DAY).toISOString();
+        expect((await get(`/api/overview?${gulf}&from=${old}`)).json().summary.clicks).toBe(1_202);
+        // Triangle : Lomé est dans le rectangle englobant, mais hors de la zone.
+        expect((await get(`/api/analytics/places?${mine}&area=-1,5;2,5;-1,7`)).json().places.map((p: { city: string }) => p.city)).toEqual(["Accra"]);
+
+        const places = await get(`/api/analytics/places.csv?${gulf}&${only}`);
+        expect(places.body).toBe("country,countryCode,city,latitude,longitude,clicks\nGhana,GH,Accra,5.6,-0.2,2\n");
+        const clicks = await get(`/api/analytics/clicks.csv?${gulf}`);
+        const lines = clicks.body.trim().split("\n");
+        expect(new Set(lines).size).toBeGreaterThan(2);
+        expect(lines).toHaveLength(1_203);
+        expect(clicks.body).not.toContain("203.0.113.9");
+        expect(clicks.body).not.toContain("agent-secret");
+        expect((await get(`/api/analytics/clicks.csv?area=1,1;2,2`)).statusCode).toBe(400);
+        expect((await get(`/api/overview?area=1,1;2,2;3,300`)).statusCode).toBe(400);
+    });
+
     it("conversions par source : ventes, montants par devise, filtres, longue période", async () => {
         const link = (await post("/api/links", { targetUrl: "https://example.com/c", alias: `conv-${run}` })).json();
         const at = new Date(Date.now() - 2 * DAY);
