@@ -22,6 +22,7 @@ export const RESERVED_CODES = new Set([
     "admin",
     "login",
     "favicon.ico",
+    "metrics",
     "robots.txt",
 ]);
 
