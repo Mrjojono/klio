@@ -22,7 +22,7 @@ const Name = z.string().trim().min(1).max(100);
 const UserParams = z.object({ userId: z.uuid() });
 
 /** Chaque invitation peut envoyer un e-mail à une adresse libre : borner l'usage comme relais de spam. */
-const inviteLimit = { rateLimit: { max: 30, timeWindow: "1 hour" } };
+const inviteLimit = { rateLimit: { max: 30, timeWindow: "1 hour", skipOnError: false } };
 
 /** Workspaces, membres, invitations, clés d'API (ADR-005). */
 export function workspaceRoutes(c: Container): FastifyPluginAsyncZod {

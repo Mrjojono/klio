@@ -116,6 +116,9 @@ export async function buildApp(c: Container, options: { rateLimit?: boolean } = 
             timeWindow: "1 minute",
             redis: c.redis,
             nameSpace: "klio:ratelimit:",
+            // Redis plein ou absent : les liens doivent continuer de rediriger. Les routes
+            // sensibles (connexion, mots de passe) gardent un refus, voir `skipOnError: false`.
+            skipOnError: true,
         });
     }
 

@@ -4,6 +4,7 @@
  *
  *   TEST_DATABASE_URL=postgresql://klio:klio@127.0.0.1:55432/klio_test REDIS_PORT=56379 bun test tests/integration
  */
+import Redis from "ioredis";
 import { verifyEvidence } from "../../src/shared/evidence";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import { loadEnv } from "../../src/config/env";
@@ -104,6 +105,31 @@ describe.skipIf(!TEST_DB)("API (intégration)", () => {
         await create({ targetUrl: "https://example.com", alias: "open" });
         expect((await click("open")).statusCode).toBe(302);
         expect((await app.inject({ method: "GET", url: "/health" })).statusCode).toBe(200);
+    });
+
+    it("Redis en panne : les liens redirigent encore, la connexion reste fermée", async () => {
+        await create({ targetUrl: "https://example.com", alias: "sans-redis" });
+        // Rien n'écoute sur ce port : chaque commande échoue aussitôt.
+        const down = new Redis({ host: "127.0.0.1", port: 1, lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 0, retryStrategy: () => null });
+        down.on("error", () => {});
+        const degraded = await buildApp({ ...c, redis: down });
+        try {
+            const visit = await degraded.inject({ method: "GET", url: "/sans-redis", headers: { "user-agent": DESKTOP } });
+            expect(visit.statusCode).toBe(302);
+            expect((await degraded.inject({ method: "GET", url: "/api/links", headers: auth })).statusCode).toBe(200);
+            expect((await degraded.inject({ method: "GET", url: "/health" })).json()).toMatchObject({ db: true, redis: false });
+            // Sans compteur de tentatives, un mot de passe ne doit pas pouvoir être essayé sans limite.
+            const login = await degraded.inject({
+                method: "POST",
+                url: "/api/auth/login",
+                headers: { "x-requested-with": "test" },
+                payload: { email: "a@entreprise.fr", password: "peu-importe" },
+            });
+            expect(login.statusCode).toBe(500);
+        } finally {
+            await degraded.close();
+            down.disconnect();
+        }
     });
 
     const post = (url: string, payload: object, headers: Record<string, string> = {}) =>

@@ -74,7 +74,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                 .header("referrer-policy", "strict-origin-when-cross-origin");
             return payload;
         });
-        app.get("/health", { schema: { tags: ["system"] } }, async (_req, reply) => {
+        app.get("/health", { schema: { tags: ["system"] }, config: { rateLimit: false } }, async (_req, reply) => {
             const [db, redis] = await Promise.all([
                 c.prisma.$queryRaw`SELECT 1`.then(() => true, () => false),
                 c.redis.ping().then(() => true, () => false),
@@ -303,7 +303,7 @@ export function publicRoutes(c: Container): FastifyPluginAsyncZod {
                     params: CodeParams,
                     body: z.object({ password: z.string().max(128).optional(), confirm: z.literal("1").optional() }),
                 },
-                config: { rateLimit: { max: 10, timeWindow: "1 minute" } },
+                config: { rateLimit: { max: 10, timeWindow: "1 minute", skipOnError: false } },
             },
             (req, reply) => redirect(req, reply, req.body.password, req.body.confirm === "1"),
         );

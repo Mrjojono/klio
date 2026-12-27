@@ -108,6 +108,14 @@ for (const worker of workers) {
     worker.on("error", (err) => log.error({ queue: worker.name, err }, "worker error"));
 }
 
+// Avant de planifier : sur un Redis plein, planifier échouerait.
+try {
+    const jobs = await c.bullmq!.reclaim();
+    if (jobs > 0) log.info({ jobs }, "finished jobs removed from Redis");
+} catch (err) {
+    log.error({ err }, "finished jobs not removed from Redis");
+}
+
 // Planification idempotente : redémarrer les workers ne duplique pas les tâches.
 await c.bullmq!.queue(QUEUES.maintenance).upsertJobScheduler("maintenance", { every: 60_000 });
 // Agrégats quotidiens des clics (longues périodes d'analytics) : jour en cours et veille.
